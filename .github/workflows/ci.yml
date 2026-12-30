@@ -1,0 +1,52 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install verified Blood toolchain
+        shell: bash
+        run: |
+          bash scripts/install-blood.sh "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Build and verify
+        run: |
+          blood pkg fetch
+          blood check
+          blood lint
+          blood test
+          blood test --engine native
+          blood build -o skjald
+          git diff --exit-code -- package.lock
+          python3 tests/install.py
+          python3 tests/sync.py
+      - name: Install integration tools
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install hugo imagemagick tmux rsync
+      - name: Test terminal, images, scheduling and local publishing
+        if: runner.os == 'macOS'
+        run: |
+          python3 tests/preview.py
+          python3 tests/kitty.py
+          python3 tests/repairs.py
+          python3 tests/schedule.py
+          python3 tests/publishing.py
