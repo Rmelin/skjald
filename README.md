@@ -2,7 +2,7 @@
 
 **Write. Manage. Publish.**
 
-skjald 0.0.8 is a terminal dashboard and CLI for local Hugo sites. It reads
+skjald 0.0.9 is a terminal dashboard and CLI for local Hugo sites. It reads
 Markdown with YAML, TOML or JSON front matter, creates drafts with YAML
 headers, synchronizes notes and photos, and opens posts in your editor. Preview
 and build locally. Publishing requires site configuration and typed approval.
@@ -11,10 +11,13 @@ This is an early source release. Start with a test site or a clean working
 tree. Only open trusted projects: Hugo templates, editors and configured
 deployment scripts run locally with your permissions.
 
-## Build
+![skjald dashboard with fictional posts and a Markdown preview](docs/dashboard.svg)
 
-Install [Blood](https://github.com/anomalyco/blood) and Clang. The manifest
-pins Blood 0.0.26. Keep `package.lock` with the source. Tested on Apple Silicon.
+## Build and try it
+
+Install Clang and [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
+Keep `package.lock` with the source. The [installation guide](docs/install.md)
+covers macOS and Linux, a verified toolchain download and optional tools.
 
 ```sh
 blood pkg fetch
@@ -22,8 +25,14 @@ blood test
 blood check
 blood lint
 blood build -o skjald
-./skjald --help
+./skjald --version
+python3 scripts/demo.py
 ```
+
+The demo opens a temporary site with sample posts, its own configuration
+and no deployment target. Press `C` for Calendar, `T` for Statistics or
+`q` to quit. The temporary directory and edits disappear on exit.
+Run `./skjald --help` to explore the CLI.
 
 ## Register a site
 
@@ -475,5 +484,6 @@ not establish that a post is live.
 tools or a missing Git branch. It checks Hugo and Git versions and reads
 the current branch. It does not validate the site's rendered output.
 
-See [architecture and limitations](docs/architecture.md) and the
-[roadmap](ROADMAP.md). Licensed under [MIT](LICENSE).
+See [architecture and limitations](docs/architecture.md), the
+[roadmap](ROADMAP.md), [contributing guide](CONTRIBUTING.md) and
+[security policy](SECURITY.md). Licensed under [MIT](LICENSE).

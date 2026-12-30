@@ -1,6 +1,6 @@
 namespace skjald
 
-pub const VERSION: str = "0.0.8"
+pub const VERSION: str = "0.0.9"
 
 @derive(cli.Command)
 pub struct Args {

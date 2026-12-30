@@ -1,6 +1,13 @@
 # skjald roadmap
 
-## 0.0.8 — Current source release
+## 0.0.9 — Installation and testing
+
+The current build adds a verified Blood installer, a standalone executable
+test, a temporary demo site, a dashboard capture and contributor guidance.
+GitHub Actions runs build and core checks on macOS ARM64 and Ubuntu x86-64.
+The macOS job also exercises terminal graphics, Hugo and simulated publishing.
+
+## 0.0.8 — Initial source release
 
 This is the first source release. The earlier development milestones are
 grouped here by feature. Build instructions and usage are in the [README](README.md).
@@ -22,7 +29,7 @@ These are proposed milestones. Their order may change as users report issues.
 
 | Milestone | What to verify |
 | --- | --- |
-| Installation and testing | Automate clean builds and tests with the pinned Blood toolchain. Verify Linux ARM64 and x86-64 alongside macOS ARM64. |
+| 0.1.0 alpha readiness | Verify Linux ARM64, test the full integration suite on Linux, review release files and confirm the security reporting channel before opening the repository. |
 | Site-specific workflows | Hide disabled micropost actions. Support custom draft fields and test news sites that use a single article section. |
 | Publishing accuracy | Compare local schedule predictions with Hugo for date overrides and cascades. Test recovery from interrupted writes and deployments. |
 | Distribution | Provide checksummed builds for verified platforms and document upgrades, configuration compatibility and recovery. |

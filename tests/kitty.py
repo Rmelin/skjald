@@ -1,5 +1,6 @@
 """Verify Kitty graphics packets over a PTY without opening any desktop windows."""
 import base64
+import errno
 import fcntl
 import json
 import os
@@ -90,7 +91,19 @@ def check(base, program, term):
         os.write(master, b"q")
         read_until(deletion)
         os.write(master, b"q")
-        assert proc.wait(timeout=4) == 0
+        # Returning from Media can redraw the dashboard cover. Drain the PTY
+        # until exit so a pending PNG cannot block the terminal writer.
+        deadline = time.monotonic() + 8
+        while proc.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.2)[0]:
+                try:
+                    if not os.read(master, 65536):
+                        break
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    break
+        assert proc.wait(timeout=1) == 0
         print(f"OK: {program} PNG chunks, cover {cover}, pane {pane}, zoom {zoom}, resize {small}, cleanup")
     finally:
         if proc.poll() is None:
