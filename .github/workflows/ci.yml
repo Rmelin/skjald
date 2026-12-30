@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -37,16 +37,43 @@ jobs:
           git diff --exit-code -- package.lock
           python3 tests/install.py
           python3 tests/sync.py
-      - name: Install integration tools
+      - name: Install Linux integration tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y tmux rsync
+          bash scripts/linux-ci-tools.sh
+      - name: Install macOS integration tools
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: brew install hugo imagemagick tmux rsync
       - name: Test terminal, images, scheduling and local publishing
-        if: runner.os == 'macOS'
         run: |
+          magick -version
+          hugo version
           python3 tests/preview.py
           python3 tests/kitty.py
           python3 tests/repairs.py
           python3 tests/schedule.py
           python3 tests/publishing.py
+      - name: Package the tested executable
+        if: github.event_name != 'pull_request'
+        run: |
+          version=$(./skjald --version | cut -d' ' -f2)
+          platform=$(uname -s | tr '[:upper:]' '[:lower:]' | sed s/darwin/macos/)
+          arch=$(uname -m | sed s/aarch64/arm64/)
+          name="skjald-${version}-${platform}-${arch}"
+          mkdir "$name"
+          cp skjald LICENSE SECURITY.md "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.sha256"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name != 'pull_request'
+        with:
+          name: skjald-${{ matrix.os }}
+          path: |
+            skjald-*.tar.gz
+            skjald-*.sha256
+          if-no-files-found: error
+          retention-days: 7
