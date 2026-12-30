@@ -1,4 +1,35 @@
-# Install skjald from source
+# Install skjald
+
+## Install a release
+
+Choose the archive matching `uname -s` and `uname -m`, plus `SHA256SUMS`
+from the same GitHub release. The Linux archives target Ubuntu 24.04
+on x86-64 or ARM64. The macOS archive targets Apple Silicon on macOS 15.
+The binaries are unsigned and the macOS binary is not notarized. If local
+security policy prevents execution, use the source build below.
+
+From the download directory, set `platform` to `macos-arm64`, `linux-arm64`
+or `linux-x86_64`. This verifies the selected archive before extraction
+and refuses to reuse an existing destination directory.
+
+```sh
+platform=macos-arm64
+name="skjald-0.1.0-alpha.1-$platform"
+(
+  set -eu
+  awk -v file="$name.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
+  mkdir "$name"
+  tar -xzf "$name.tar.gz" -C "$name" --strip-components=1
+  "./$name/skjald" --version
+)
+```
+
+On Linux you can substitute `sha256sum -c -` for `shasum -a 256 -c -`.
+Checksums detect corrupted downloads. They cannot authenticate the publisher
+if both downloads are compromised. Use the binary in the extracted directory
+or copy it using step 3 below. Skip to step 4 for runtime tools.
+
+## Build from source
 
 Run these commands from the root of a trusted source checkout. No system
 installation is needed. The executable runs independently of the compiler.
@@ -7,14 +38,13 @@ installation is needed. The executable runs independently of the compiler.
 
 - **Apple Silicon, macOS 15 or later:** install Xcode Command Line Tools
   with `xcode-select --install`. Git, curl and Clang must be on your path.
-- **Ubuntu 24.04, x86-64:** install the build tools and timezone database:
+- **Ubuntu 24.04, x86-64 or ARM64:** install the build tools and timezone database:
 
   ```sh
   sudo apt update
   sudo apt install clang git curl ca-certificates tar python3 tzdata
   ```
 
-Linux ARM64 has an upstream compiler archive but has not been tested here.
 See [Blood's host requirements](https://github.com/anomalyco/blood/tree/v0.0.26#get-started)
 for supported CPUs. Native Windows builds are untested.
 

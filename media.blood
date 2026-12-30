@@ -78,9 +78,10 @@ pub fn media_key(mut s: Screen, code: u32) -> tui.Action {
     else if (code == 'j' || code == terminal.KEY_DOWN) && lib.cursor + 1 < lib.matches.len() { s.library.cursor += 1 }
     else if (code == 'k' || code == terminal.KEY_UP) && lib.cursor > 0 { s.library.cursor -= 1 }
     else if (code == 'n' || code == 'm') && lib.cursor < lib.matches.len() {
+        if code == 'm' && !s.has_micro { return .None }
         let path = lib.photos[lib.matches[lib.cursor]].path.clone()
         s.library = Library {}
-        s.form = Composer { active: true, micro: code == 'm' }
+        s.form = new_composer(s, code == 'm')
         s.form.values[6] = move path
     }
     .Redraw

@@ -9,6 +9,9 @@ pub struct Screen {
     totals: Totals,
     labels: Vec<str> = ["Dashboard", "Articles", "Microposts", "Drafts", "Warnings", "Sites", "Settings", "Deployments", "Calendar", "Media", "Statistics"],
     stats: Stats = Stats {},
+    has_micro: bool = true,
+    article_fields: Vec<DraftField> = [],
+    micro_fields: Vec<DraftField> = [],
     cal: Calendar = Calendar {},
     records: Vec<Run> = [],
     operation: str = "",
@@ -220,7 +223,8 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
         s.request_import = true
         return .Quit
     } else if code == 'n' || code == 'm' {
-        s.form = Composer { active: true, micro: code == 'm' }
+        if code == 'm' && !s.has_micro { return .None }
+        s.form = new_composer(s, code == 'm')
         if s.section == 8 { s.form.values[5] = "${s.cal.day} 09:00" }
     } else if code == 'e' {
         if s.focus && s.cursor < s.visible.len() {
@@ -255,6 +259,7 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
             let index = s.section
             if down && index + 1 < s.labels.len() { index += 1 }
             if !down && index > 0 { index -= 1 }
+            if !s.has_micro && index == 2 { index = if down { 3 } else { 1 } }
             change_section(mut s, index)
         }
     } else if enter || code == 'l' || code == terminal.KEY_RIGHT {

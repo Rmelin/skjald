@@ -84,6 +84,7 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         let git = if changes.is_empty() { "clean" } else if changes == "unavailable" { "unavailable" } else { "modified" }
         let state = Screen {
             name: move name, branch: move branch, git: move git, sites: move sites,
+            has_micro: !site.micro.is_empty(), article_fields: site.article_fields.clone(), micro_fields: site.micro_fields.clone(),
             posts: move posts, totals, theme: theme.clone(), icons, notice: notice.clone(), form: form.clone(),
             records: site_history(home, site),
             previews,

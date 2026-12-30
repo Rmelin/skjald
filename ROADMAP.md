@@ -1,5 +1,14 @@
 # skjald roadmap
 
+## 0.1.0-alpha.1 — Private preview
+
+- Run the complete test suite on macOS 15 ARM64 and Ubuntu 24.04 ARM64
+  and x86-64. Package only tested executables with SHA-256 checksums.
+- Hide disabled micropost actions and configure article and micropost
+  metadata independently for each site.
+- Restrict newly created settings directories and configuration files to
+  their owner. Keep public visibility a separate decision.
+
 ## 0.0.9 — Installation and testing
 
 The current build adds a verified Blood installer, a standalone executable
@@ -29,10 +38,10 @@ These are proposed milestones. Their order may change as users report issues.
 
 | Milestone | What to verify |
 | --- | --- |
-| 0.1.0 alpha readiness | Verify Linux ARM64, test the full integration suite on Linux, review release files and confirm the security reporting channel before opening the repository. |
-| Site-specific workflows | Hide disabled micropost actions. Support custom draft fields and test news sites that use a single article section. |
+| Public alpha | Confirm a private vulnerability reporting channel, review feedback from the private preview and obtain approval before changing visibility. |
+| Site-specific workflows | Evaluate typed custom fields, additional content sections and import mapping. |
 | Publishing accuracy | Compare local schedule predictions with Hugo for date overrides and cascades. Test recovery from interrupted writes and deployments. |
-| Distribution | Provide checksummed builds for verified platforms and document upgrades, configuration compatibility and recovery. |
+| Distribution | Evaluate signed builds, macOS notarization and Homebrew. Test upgrades and configuration recovery. |
 
 ## Deferred
 

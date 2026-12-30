@@ -2,7 +2,7 @@
 
 **Write. Manage. Publish.**
 
-skjald 0.0.9 is a terminal dashboard and CLI for local Hugo sites. It reads
+skjald 0.1.0-alpha.1 is a terminal dashboard and CLI for local Hugo sites. It reads
 Markdown with YAML, TOML or JSON front matter, creates drafts with YAML
 headers, synchronizes notes and photos, and opens posts in your editor. Preview
 and build locally. Publishing requires site configuration and typed approval.
@@ -12,6 +12,9 @@ tree. Only open trusted projects: Hugo templates, editors and configured
 deployment scripts run locally with your permissions.
 
 ![skjald dashboard with fictional posts and a Markdown preview](docs/dashboard.svg)
+
+For a prebuilt executable, follow [Install a release](docs/install.md#install-a-release).
+The alpha archives are unsigned. Verify their checksums before use.
 
 ## Build and try it
 
@@ -65,8 +68,44 @@ Configuration lives in `~/.config/skjald/config.json`. Set `SKJALD_HOME`
 to an absolute directory to isolate a different configuration. `init` preserves
 an existing file. To edit paths, change the corresponding `root`, `articles`
 or `micro` string in `sites`. Use `""` for a disabled micropost directory.
+This hides the dashboard section, counters and creation shortcuts, including
+in Media and Calendar. The CLI keeps its existing output columns for scripts;
+`list --micro` is empty and `micro` refuses to write on an article-only site.
 The `active` string must match a site name. Keep only documented fields:
 when saving, skjald serializes the known configuration fields.
+
+## Custom draft fields
+
+Add these properties to an individual site in `config.json`. This example
+uses an article section for news with a singular `category` label.
+
+```json
+{
+  "article_fields": [
+    {"key": "group", "value": "news"},
+    {"key": "category", "required": true}
+  ],
+  "micro_fields": [
+    {"key": "channel", "value": "notes"}
+  ]
+}
+```
+
+In the dashboard press `n`, then Tab through the extra fields. Enter
+checks required values before review. Use `j` / `k` to scroll a long review.
+In the CLI, repeat `--field KEY=VALUE` to override defaults for one draft:
+
+```sh
+./skjald new "Open day" --field category=EVENTS --field group=news
+```
+
+Only configured keys are accepted. Use up to 64 ASCII letters, digits,
+underscores or hyphens, beginning with a letter. Names must be unique
+ignoring case, and overrides must use the configured spelling. Built-in
+fields such as `draft`, `title`, `date` and `publishDate` are reserved.
+Values are single-line strings written as quoted YAML. Empty optional values
+are omitted. Defaults apply to new drafts only. Existing posts, imports and
+other sites keep their own metadata.
 
 ## Write and edit
 

@@ -189,7 +189,10 @@ priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
         }
         i += 1
     }
-    if i == 0 { line(mut v, " n article · m micro · D drafts", p.muted, p.base, false) }
+    if i == 0 {
+        let hint = if s.has_micro { " n article · m micro · D drafts" } else { " n article · D drafts" }
+        line(mut v, hint, p.muted, p.base, false)
+    }
     if !s.visible.is_empty() && i + 5 < space && s.cursor < s.visible.len() {
         let post = s.posts[s.visible[s.cursor]]
         line(mut v, " ${post_label(post)}", p.accent, p.base, true)

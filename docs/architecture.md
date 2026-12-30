@@ -140,6 +140,10 @@ remote, a pseudo-terminal for approval and a local stand-in for SSH.
 
 ## Limits
 
+- Per-site `article_fields` and `micro_fields` apply only to new drafts.
+  Both interfaces resolve defaults and requested values before writing.
+  Custom fields are flat strings; nested values and typed lists are not supported.
+
 - Import accepts individual notes up to 8 MiB and images up to 64 MiB each.
   It handles common inline links, single-line code spans, fenced code and
   simple YAML fields. Nested link syntax, reference-style images, complex

@@ -119,7 +119,8 @@ pub fn draw_stats(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let show_events = s.cursor >= 12
     let extra = if space >= 15 { std.num.min(space - 14, std.num.max(count, 1u64)) } else { 0 }
     if !show_events || extra > 0 {
-        let title = if compact { "${st.year} · ${st.articles} art / ${st.micro} micro" } else { year_totals(st) }
+        let title = if !s.has_micro { "${st.year} · ${st.articles} articles" }
+            else if compact { "${st.year} · ${st.articles} art / ${st.micro} micro" } else { year_totals(st) }
         line(mut v, " $title", p.accent, p.panel, true)
         let page = std.num.min(12u64, space - 1)
         let first = if show_events { 0 } else { (s.cursor / page) * page }
@@ -130,7 +131,7 @@ pub fn draw_stats(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
             let bar = chart_bar(total, st.peak, if compact { 7 } else { 20 })
             let pad = if total < 10 { " " } else { "" }
             let label = "${std.time.month_short(date.month)}  $pad$total  $bar"
-            if !compact {
+            if !compact && s.has_micro {
                 for _ in (bar.len() / 3)..20u64 { label.push(" ") }
                 label.push("  ${m.articles} art / ${m.micro} micro")
             }

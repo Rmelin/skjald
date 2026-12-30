@@ -1,5 +1,13 @@
 namespace skjald
 
+test "custom keys reject reserved aliases, duplicates and YAML syntax" {
+    for key in ["Draft", "publishDate", "title", "lastmod", "group: x", "url", "on", "a\nb", ""] {
+        assert !valid_fields([DraftField { key: key.clone() }])
+    }
+    assert !valid_fields([DraftField { key: "group" }, DraftField { key: "Group" }])
+    assert valid_fields([DraftField { key: "group" }, DraftField { key: "category" }])
+}
+
 priv fn create_at(site: Site, d: Draft, zone: time.TimeZone, now: std.time.Timestamp) -> Outcome
     needs { std.sys.Fs } fails { std.sys.IoError } {
     write_bundle(draft_plan(site, d, zone, now)?)?

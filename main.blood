@@ -1,6 +1,6 @@
 namespace skjald
 
-pub const VERSION: str = "0.0.9"
+pub const VERSION: str = "0.1.0-alpha.1"
 
 @derive(cli.Command)
 pub struct Args {
@@ -17,6 +17,7 @@ pub struct Args {
     publish: Option<str>,
     expires: Option<str>,
     image: Option<str>,
+    field: Vec<str>,
     apply: bool,
     all: bool,
     history: bool,
@@ -31,7 +32,7 @@ pub struct Args {
 }
 
 pub fn usage() -> str {
-    "skjald $VERSION — Write. Manage. Publish.\n\nskjald                       Interactive dashboard · C calendar · T statistics\nskjald stats [YEAR]\nskjald schedule list\nskjald schedule set|expire POST TIMESTAMP\nskjald schedule cancel|clear POST\n           [--dry-run | --apply --approve TOKEN]\nskjald init | doctor | status | warnings\nskjald fix [POST | --all | --undo | --history] [--ignore | --image FILE]\n           [--dry-run | --apply --approve TOKEN]\nskjald site add NAME ROOT [ARTICLES [MICRO]]\nskjald site list | site use NAME\nskjald list [--drafts] [--micro]\nskjald search TEXT [--drafts] [--micro]\nskjald new TITLE [--slug NAME] [--image FILE] [--edit]\nskjald micro TEXT [--image FILE] [--edit]\nskjald edit TITLE|BUNDLE|PATH\nskjald source list\nskjald sync [NOTE.md] [--reverse | --link] [--dry-run | --apply [--approve TOKEN]]\nskjald media [SEARCH]\nskjald preview | build | history\nskjald publish [--dry-run]   Build, configured Git steps and deployment\nskjald deploy [--dry-run]    Build and deploy without Git writes\n\nDraft options: --tags a,b --categories a,b --description TEXT\n               --publish TIMESTAMP --expires 7d|TIMESTAMP\nUse absolute site paths. ARTICLES defaults to ROOT/content/blog.\n"
+    "skjald $VERSION — Write. Manage. Publish.\n\nskjald                       Interactive dashboard · C calendar · T statistics\nskjald stats [YEAR]\nskjald schedule list\nskjald schedule set|expire POST TIMESTAMP\nskjald schedule cancel|clear POST\n           [--dry-run | --apply --approve TOKEN]\nskjald init | doctor | status | warnings\nskjald fix [POST | --all | --undo | --history] [--ignore | --image FILE]\n           [--dry-run | --apply --approve TOKEN]\nskjald site add NAME ROOT [ARTICLES [MICRO]]\nskjald site list | site use NAME\nskjald list [--drafts] [--micro]\nskjald search TEXT [--drafts] [--micro]\nskjald new TITLE [--slug NAME] [--image FILE] [--edit]\nskjald micro TEXT [--image FILE] [--edit]\nskjald edit TITLE|BUNDLE|PATH\nskjald source list\nskjald sync [NOTE.md] [--reverse | --link] [--dry-run | --apply [--approve TOKEN]]\nskjald media [SEARCH]\nskjald preview | build | history\nskjald publish [--dry-run]   Build, configured Git steps and deployment\nskjald deploy [--dry-run]    Build and deploy without Git writes\n\nDraft options: --tags a,b --categories a,b --description TEXT\n               --publish TIMESTAMP --expires 7d|TIMESTAMP\n               --field KEY=VALUE (repeat for configured fields)\nUse absolute site paths. ARTICLES defaults to ROOT/content/blog.\n"
 }
 
 pub fn problem(message: str) -> u8 needs { std.sys.Stdio } {
@@ -65,7 +66,11 @@ pub fn execute(args: Args, home: str) -> u8
     if (args.drafts || args.micro) && op != "list" && op != "search" { return problem(usage()) }
     let path = std.path.join(home, "config.json")
     if op == "init" && n == 1 {
-        std.sys.Fs.make_dir_all(home)?
+        if !std.sys.Fs.exists(home)? {
+            let parent = std.path.parent(home) ?? return problem("Invalid configuration directory.")
+            std.sys.Fs.make_dir_all(parent)?
+            std.sys.Fs.create_dir_mode(home, 448u32)?
+        }
         if !std.sys.Fs.exists(path)? {
             save_config(path, Config { active: "", sites: [] })?
         }
@@ -192,6 +197,7 @@ pub fn sync_command(home: str, site: Site, args: Args) -> u8
 pub fn dispatch(args: Args, home: str) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let op = args.words.get_cloned(0) ?? ""
+    if !args.field.is_empty() && op != "new" && op != "micro" { return problem("Use --field KEY=VALUE with new or micro.") }
     if op == "fix" || op == "warnings" || op == "schedule" || op == "stats" {
         let .Some(cfg) = load_config(std.path.join(home, "config.json")) else { return problem("Check config.json.") }
         let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site first.") }
@@ -233,6 +239,7 @@ pub fn dispatch(args: Args, home: str) -> u8
             description: args.description.clone() ?? "", tags: args.tags.clone() ?? "", categories: args.categories.clone() ?? "",
             publish: args.publish.clone() ?? "", expires: args.expires.clone() ?? "",
             image: args.image.clone() ?? "",
+            fields: args.field.clone(),
         }
         create_draft(site, draft)
     } else {

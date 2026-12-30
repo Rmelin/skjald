@@ -76,6 +76,52 @@ test "statistics browse years and open the selected expiry on a shared day" {
     assert s.section == 8 && s.cal.day == "2026-03-05" && s.cursor == 1
 }
 
+test "article-only navigation skips the micro section and hides actions" {
+    let s = fixture()
+    s.has_micro = false
+    let app = tui.TestApp.new<u8>(120, 26)
+    let codes: Vec<u32> = ['m', '?', '?', 'C', 'T']
+    for code in codes {
+        key(mut s, code)
+        app.draw { mut v => draw(s, mut v) }
+        assert !app.contains("Microposts") && !app.contains("micro") && !s.form.active
+    }
+    change_section(mut s, 1)
+    s.focus = false
+    key(mut s, 'j')
+    assert s.section == 3
+    key(mut s, 'k')
+    assert s.section == 1
+    s.library = Library { active: true, photos: [Photo { path: "/images/test.png", origin: "assets", size: 10 }] }
+    search_media(mut s.library)
+    key(mut s, 'm')
+    assert s.library.active && !s.form.active
+    key(mut s, 'n')
+    assert s.form.active && !s.form.micro
+}
+
+test "custom fields follow draft type, require text and support small screens" {
+    let s = fixture()
+    s.article_fields = [DraftField { key: "group", value: "news" }, DraftField { key: "category", required: true }]
+    s.micro_fields = [DraftField { key: "channel", value: "notes" }]
+    key(mut s, 'n')
+    key(mut s, 'A')
+    key(mut s, terminal.KEY_ENTER)
+    assert !s.form.review && s.form.field == 9
+    key(mut s, 'B')
+    key(mut s, terminal.KEY_ENTER)
+    let draft = draft_from(s.form)
+    assert s.form.review && draft.fields.contains("group=news") && draft.fields.contains("category=B")
+    let app = tui.TestApp.new<u8>(44, 9)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("category: B")
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 'm')
+    let note = draft_from(s.form)
+    assert note.slug.is_empty() && note.fields.len() == 1 && note.fields[0] == "channel=notes"
+}
+
 test "selecting a photo opens a draft without saving it" {
     let s = fixture()
     s.library = Library { active: true, photos: [Photo { path: "/images/one.jpg", origin: "assets", size: 12 }] }

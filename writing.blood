@@ -10,6 +10,7 @@ pub struct Draft {
     expires: str = "",
     publish: str = "",
     image: str = "",
+    fields: Vec<str> = [],
 }
 
 pub struct Outcome {
@@ -84,6 +85,30 @@ pub struct Header {
     expires: str,
 }
 
+// Only configured keys can be supplied. A value may contain more '=' signs.
+pub fn resolve_fields(mut fields: Vec<DraftField>, overrides: Vec<str>) -> str {
+    if !valid_fields(fields) { return "Invalid site field configuration." }
+    let seen: Set<str> = Set.new()
+    for pair in overrides {
+        let split = pair.find("=") ?? return "Use --field KEY=VALUE."
+        let name = pair[0..split].clone()
+        if !seen.insert(name.clone()) { return "Duplicate --field." }
+        let value = pair[split + 1..].clone()
+        if printable(value) != value { return "Custom fields must be single-line text." }
+        let found = for i in 0..fields.len() {
+            if fields[i].key == name {
+                fields[i].value = value.clone()
+                break true
+            }
+        } else { false }
+        if !found { return "Unknown field: ${printable(name)}" }
+    }
+    for field in fields {
+        if field.required && field.value.trim().is_empty() { return "Required field: ${field.key}" }
+    }
+    ""
+}
+
 pub fn markdown(site: Site, d: Draft, h: Header) -> str {
     // JSON strings and string arrays are valid quoted YAML 1.2 values.
     let text = "---\ntitle: ${std.json.encode(h.title)}\ndate: ${h.date}\ndraft: true\n"
@@ -96,6 +121,10 @@ pub fn markdown(site: Site, d: Draft, h: Header) -> str {
     if !d.micro || !d.tags.is_empty() { text.push("tags: ${std.json.encode(terms(d.tags))}\n") }
     if !d.publish.is_empty() { text.push("publishDate: ${std.json.encode(d.publish)}\n") }
     if !h.expires.is_empty() { text.push("expiryDate: ${h.expires}\n") }
+    let fields = if d.micro { site.micro_fields.clone() } else { site.article_fields.clone() }
+    for field in fields {
+        if !field.value.trim().is_empty() { text.push("${field.key}: ${std.json.encode(field.value)}\n") }
+    }
     text.push("---\n\n")
     if d.micro { text.push("${d.text.trim()}\n") }
     text
@@ -153,6 +182,9 @@ pub fn draft_plan(site: Site, d: Draft, zone: time.TimeZone, now: std.time.Times
     let header = Header { title: move title, slug: move slug, date: move date, expires: move expires }
     let bundle = Bundle { path: move path }
     let options = site.clone()
+    let error = if d.micro { resolve_fields(mut options.micro_fields, d.fields) }
+        else { resolve_fields(mut options.article_fields, d.fields) }
+    if !error.is_empty() { return Bundle { error: move error } }
     if !d.image.is_empty() {
         let image = std.sys.Fs.resolve(d.image)?
         options.image = register_image(site, image, mut bundle)

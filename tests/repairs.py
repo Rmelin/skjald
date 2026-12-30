@@ -19,7 +19,8 @@ def check(base):
     editor = base / "editor"
     editor.write_text('#!/bin/sh\nsed -i.bak "s/Raspberry Pi/Edited Pi/" "$1"\n')
     editor.chmod(0o700)
-    site = dict(name="demo", root=str(root), articles=str(blog), micro="", editor=[str(editor)])
+    site = dict(name="demo", root=str(root), articles=str(blog), micro="", editor=[str(editor)],
+                article_fields=[dict(key="group", value="news"), dict(key="category", required=True)])
     (home / "config.json").write_text(json.dumps(dict(active="demo", sites=[site])))
     env = dict(os.environ, SKJALD_HOME=str(home))
 
@@ -103,6 +104,19 @@ def check(base):
     try:
         tm("new-session", "-d", "-x", "114", "-y", "28", "-s", "test", "env", f"SKJALD_HOME={home}", str(EXE))
         expect("Latest by date")
+        assert "micro" not in tm("capture-pane", "-pt", "test").lower()
+        send("m", "n")
+        expect("New article")
+        send("News", "Enter")
+        expect("Required field: category")
+        send("EVENT", "Enter")
+        expect("Review article")
+        expect("category: EVENT")
+        send("Enter")
+        expect("Draft created")
+        news = (blog / "news/index.md").read_text()
+        assert 'group: "news"' in news and 'category: "EVENT"' in news and "draft: true" in news
+        print("OK: article-only dashboard and required site-specific draft fields")
         send("W", "/", "raspberry", "Enter", "f")
         expect("Review fixes")
         expect("Raspberry Pi")

@@ -16,11 +16,11 @@ pub fn metric(mut v: tui.View<u8>, label: str, count: u64, color: ui.tokens.Pack
     }
 }
 
-pub fn draw_help(mut v: tui.View<u8>, p: Palette) {
+pub fn draw_help(mut v: tui.View<u8>, p: Palette, has_micro: bool) {
     line(mut v, " Keyboard shortcuts", p.accent, p.base, true)
     for hint in [
         " v / b        Preview / build", " d / p        Dry-run / publish", " H            Deployment history",
-        " n / m        New article / micropost", " e            Edit selected post",
+        if has_micro { " n / m        New article / micropost" } else { " n            New article" }, " e            Edit selected post",
         " i / M        Sync notes / media library", " Space        Toggle preview pane",
         " W            Warnings · f fix · F review all · u undo",
         " C Calendar   h/l day · j/k week · [/] month · t today · Tab event",
@@ -76,7 +76,7 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
         draw_form(s.form, mut v, p, rows)
         return
     }
-    if s.help { draw_help(mut v, p)
+    if s.help { draw_help(mut v, p, s.has_micro)
         return
     }
     if !s.cal.mode.is_empty() {
@@ -149,13 +149,14 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
         if cols >= 76 && rows >= 14 {
             v.row(.{ width: .Fill, height: .Fixed { cells: 3 }, gap: 1 }) { mut v =>
                 metric(mut v, "Articles", t.articles, p.blue, p)
-                metric(mut v, "Microposts", t.micro, p.green, p)
+                if s.has_micro { metric(mut v, "Microposts", t.micro, p.green, p) }
                 metric(mut v, "Drafts", t.drafts, p.yellow, p)
                 metric(mut v, "Warnings", t.issues, p.red, p)
             }
             page -= 3
         } else {
-            line(mut v, " ${t.articles} posts · ${t.micro} micro · ${t.drafts} drafts · ${t.issues} !", p.blue, p.panel, true)
+            let extra = if s.has_micro { " · ${t.micro} micro" } else { "" }
+            line(mut v, " ${t.articles} posts$extra · ${t.drafts} drafts · ${t.issues} !", p.blue, p.panel, true)
             page -= 1
         }
         if rows >= 16 {
@@ -307,6 +308,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
                 v.col(.{ width: .Fixed { cells: 20 }, height: .Fill, border: .Rounded, border_color: if s.focus { p.edge } else { p.accent } }) { mut v =>
                     let glyphs = ["", "", "", "", "", "", "", "", "", "", ""]
                     for i in 0..s.labels.len() {
+                        if !s.has_micro && i == 2 { continue }
                         let icon = if s.icons { "${glyphs[i]} " } else { "" }
                         choice(mut v, "$icon${s.labels[i]}", i == s.section, p)
                     }
@@ -333,6 +335,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
             else if s.fixes.active && s.fixes.confirm { " y confirm   j/k scroll   Esc cancel" }
             else if s.fixes.active && s.fixes.editable { " e edit suggestion   j/k scroll   Esc cancel" }
             else if s.fixes.active { " j/k scroll   Esc back" }
+            else if s.library.active && !s.has_micro { " Enter zoom  Space preview  j/k move  / search  n article  Esc back" }
             else if s.library.active { " Enter zoom  Space preview  j/k move  / search  n article  m micro  Esc back" }
             else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked && s.importer.replacing { " Read only   r reverse   l keep both   Esc back   j/k scroll" }
             else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked { " Read only   Esc back   j/k scroll   g/G top/end" }
@@ -341,7 +344,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
             else if s.importer.active && !s.importer.preview.is_empty() { " y import draft   Esc back   j/k scroll" }
             else if s.importer.active { " Enter preview   Esc back   j/k move" }
             else if !s.notice.is_empty() { printable(s.notice) }
-            else if s.form.review { " Enter save   e save & edit   Esc back" }
+            else if s.form.review { " Enter save   e save & edit   j/k scroll   Esc back" }
             else if s.form.active { " Tab next   Enter review   Esc cancel" }
             else if s.typing { " Enter apply   Esc cancel" }
             else if s.help { " ? / Esc close help   q quit" }
@@ -353,6 +356,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
             else if !wide && !s.focus { " j/k section   l open   ? help   q quit" }
             else if cols < 66 { " h back  / find  ? help  q quit" }
             else if s.section == 7 { " v preview  b build  d dry-run  p publish  Enter details  ? help" }
+            else if !s.has_micro { " C calendar  T stats  W warnings  Space preview  n new  e edit  i sync  M media  / find  ?" }
             else { " C calendar  T stats  W warnings  Space preview  n new  m micro  e edit  i sync  M media  / find  ?" }
         line(mut v, hints, p.muted, p.panel, false)
     }

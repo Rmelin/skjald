@@ -27,6 +27,8 @@ jobs:
           bash scripts/install-blood.sh "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - name: Build and verify
+        env:
+          BLOOD_CPU: generic
         run: |
           blood pkg fetch
           blood check

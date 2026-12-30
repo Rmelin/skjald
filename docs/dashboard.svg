@@ -146,7 +146,7 @@
 <text x="730" y="436" fill="#45475a" textLength="20" lengthAdjust="spacingAndGlyphs">││</text>
 <text x="1250" y="436" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
 <text x="20" y="456" fill="#cba6f7" textLength="30" lengthAdjust="spacingAndGlyphs">│  </text>
-<text x="50" y="456" fill="#a6adc8" textLength="70" lengthAdjust="spacingAndGlyphs">v0.0.9 </text>
+<text x="50" y="456" fill="#a6adc8" textLength="160" lengthAdjust="spacingAndGlyphs">v0.1.0-alpha.1  </text>
 <text x="210" y="456" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
 <text x="220" y="456" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
 <text x="730" y="456" fill="#45475a" textLength="20" lengthAdjust="spacingAndGlyphs">││</text>
