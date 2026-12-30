@@ -1,0 +1,206 @@
+namespace skjald
+
+pub fn run_screen(mut state: Screen) -> i32
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, terminal.TermWakeSys,
+        std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        let config = tui.RunConfig { title: "skjald" }
+        let caps = terminal.caps_from_env()
+        let kitty = use_kitty(caps)
+        state.monochrome = caps.color == .Mono
+        let rt = tui.Runtime.new<u8>(80, 24, ui.tokens.Theme.Dark, caps, config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<u8>(16)
+        defer std.sync.Channel.release(inbox)
+        let requests = std.sync.Channel.unbounded<str>()
+        defer std.sync.Channel.release(requests)
+        let results = std.sync.Channel.unbounded<Thumbnail>()
+        defer std.sync.Channel.release(results)
+        let waker = wake.waker()
+        let temp_root = std.sys.temp_dir()
+        scope {
+            let worker = fork { thumbnail_worker(requests, results, inbox, waker, temp_root, kitty) }
+            let status = if kitty {
+                kitty_screen(mut rt, mut state, config, wake, requests, results)
+            } else { tui.run(
+                mut rt, mut state, config, wake, inbox,
+                { mut s, mut v =>
+                    request_preview(mut s, v.width().to_u64(), v.height().to_u64(), requests)
+                    draw(s, mut v)
+                },
+                { mut s, move _ => receive_thumbnail(mut s, results) },
+                { mut s, ev, rx => terminal_input(mut s, ev, rx) },
+            ) }
+            requests.close()
+            std.tasks.Task.join_ok(move worker)
+            status
+        }
+}
+
+pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock,
+    std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+    let path = std.path.join(home, "config.json")
+    let prefs = std.path.join(home, "appearance.json")
+    let exists = std.sys.Fs.exists(prefs) ?? return problem("Cannot check $prefs.")
+    let appearance = read_appearance(prefs)
+    if exists && appearance.is_none() { return problem("Invalid appearance settings: $prefs.") }
+    let settings = appearance ?? Appearance { theme: "mocha", icons: true }
+    let theme = settings.theme.clone()
+    let icons = settings.icons
+    let pending = ""
+    let notice = ""
+    let form = Composer {}
+    let select_path = ""
+    let show_runs = false
+    let show_media = false
+    let show_warnings = false
+    let show_stats = false
+    let calendar_day = ""
+    let warning_index: u64 = 0
+    let previews = true
+    loop {
+        let .Some(cfg) = load_config(path) else { return problem("Check $path or run skjald init.") }
+        let name = if pending.is_empty() { cfg.active.clone() } else { pending.clone() }
+        let .Some(site) = lookup(cfg, name) else { return problem("Register a site with skjald site add.") }
+        let .Ok(posts) = try collect(site, "", false) else {
+            if !pending.is_empty() {
+                notice = "Cannot read $pending. Site unchanged."
+                pending = ""
+                continue
+            }
+            return problem("Cannot read ${site.name}. Check $path.")
+        }
+        if cfg.active != name {
+            cfg.active = name.clone()
+            save_config(path, cfg) ?? return problem("Cannot save $path.")
+        }
+        let sites: Vec<str> = []
+        for item in cfg.sites { sites.push(item.name.clone()) }
+        posts.sort_by { a, b => std.text.cmp(b.date, a.date) }
+        inspect_posts(home, site, mut posts)
+        let totals = summary(posts)
+        let branch = tool(["git", "-C", site.root.clone(), "rev-parse", "--abbrev-ref", "HEAD"])
+        let changes = tool(["git", "--no-optional-locks", "-C", site.root.clone(), "status", "--porcelain"])
+        let git = if changes.is_empty() { "clean" } else if changes == "unavailable" { "unavailable" } else { "modified" }
+        let state = Screen {
+            name: move name, branch: move branch, git: move git, sites: move sites,
+            posts: move posts, totals, theme: theme.clone(), icons, notice: notice.clone(), form: form.clone(),
+            records: site_history(home, site),
+            previews,
+            destination: "${site.publishing.method} ${site.publishing.target}",
+        }
+        let timezone: Option<time.TimeZone> = try time.load_system(site.timezone)
+        if timezone is .Some(zone) {
+            state.cal = calendar(state.posts, zone, site.timezone, std.sys.Clock.wall())
+        }
+        filter_posts(mut state)
+        if show_stats {
+            change_section(mut state, 10)
+            state.focus = true
+            show_stats = false
+        }
+        if !calendar_day.is_empty() {
+            state.cal.day = calendar_day.clone()
+            change_section(mut state, 8)
+            state.focus = true
+            calendar_day = ""
+        }
+        if show_warnings {
+            change_section(mut state, 4)
+            state.focus = true
+            if !state.visible.is_empty() { state.cursor = std.num.min(warning_index, state.visible.len() - 1) }
+            show_warnings = false
+        }
+        if show_media {
+            show_media = false
+            let library = try media_library(site)
+            if library is .Ok(photos) {
+                state.library = Library { active: true, photos: move photos }
+                search_media(mut state.library)
+            } else { state.notice = "Cannot read media directories." }
+        }
+        if show_runs {
+            change_section(mut state, 7)
+            state.focus = true
+            show_runs = false
+        }
+        if !select_path.is_empty() {
+            for i in 0..state.visible.len() {
+                if state.posts[state.visible[i]].path == select_path {
+                    state.focus = true
+                    state.cursor = i
+                    break
+                }
+            }
+        }
+        if run_screen(mut state) != 0 { return problem("Terminal unavailable. Try skjald status.") }
+        if state.changed {
+            let updated = Appearance { theme: state.theme.clone(), icons: state.icons }
+            std.sys.Fs.write_atomic(prefs, std.json.encode_pretty(updated)) ?? return problem("Cannot save $prefs.")
+        }
+        if !state.refresh && state.next_site.is_empty() && !state.form.save && !state.edit && !state.request_import && state.operation.is_empty() { return 0 }
+        theme = state.theme.clone()
+        previews = state.previews
+        icons = state.icons
+        pending = state.next_site.clone()
+        notice = ""
+        form = Composer {}
+        select_path = ""
+        if state.section == 8 && (state.refresh || state.edit || state.form.save) { calendar_day = state.cal.day.clone() }
+        show_stats = state.section == 10 && state.refresh
+        if state.operation == "schedule" {
+            calendar_day = state.cal.day.clone()
+            notice = fix_session(home, site, mut state)
+            if notice.starts_with("Schedule saved") && (state.cal.mode == "set" || state.cal.mode == "expire") {
+                if timezone is .Some(zone) {
+                    if instant(zone, state.cal.input) is .Some(at) { calendar_day = std.time.format_date(zone.date_time_at(at).date) }
+                }
+            }
+        } else if state.operation == "fix" || state.operation == "fix-all" || state.operation == "ignore" ||
+            state.operation == "undo" || state.operation == "fix-history" {
+            show_warnings = true
+            warning_index = state.cursor
+            notice = fix_session(home, site, mut state)
+        } else if state.operation == "media" {
+            show_media = true
+        } else if state.operation == "preview" {
+            notice = if preview_site(site) == 0 { "Preview stopped." } else { "Preview failed. Check Hugo and port." }
+        } else if !state.operation.is_empty() {
+            let dry = state.operation == "dry-run"
+            let action = if dry { "publish" } else { state.operation.clone() }
+            let result = release(site, home, action, dry) ?? problem("I/O error during build or deployment.")
+            notice = if result == 0 { "Finished · Enter for details" } else if result == 2 { "Cancelled" } else { "Operation failed · check history" }
+            std.sys.Stdio.write_out("\nEnter to return to skjald…") ?? return 1
+            let reply = std.bytes.Bytes.new()
+            let _ = std.sys.Stdio.read_in(mut reply) ?? return 1
+            show_runs = true
+        } else if state.request_import {
+            let result = import_session(home, site, mut state)
+            if result.path.starts_with("${site.articles}/") { select_path = result.path.clone() }
+            notice = if result.path.is_empty() { result.error.clone() } else if select_path.is_empty() { "Source updated · backup saved" } else { "Imported as draft · e edit" }
+            if state.importer.link && state.importer.confirm && result.error.is_empty() { notice = "Baseline saved · both files unchanged" }
+        } else if state.form.save {
+            let draft = draft_from(state.form)
+            if !draft.publish.is_empty() {
+                if timezone is .Some(zone) {
+                    if instant(zone, draft.publish) is .Some(at) { draft.publish = local_date(zone, at) }
+                }
+            }
+            let result = create_draft(site, draft)
+            if !result.error.is_empty() {
+                form = state.form.clone()
+                form.review = false
+                form.save = false
+                notice = result.error.clone()
+                continue
+            }
+            select_path = result.path.clone()
+            notice = "Draft created · e edit"
+        } else if state.edit {
+            select_path = state.posts[state.visible[state.cursor]].path.clone()
+        }
+        if state.edit && !open_editor(site, select_path) {
+            notice = "Editor failed. Check editor settings. File kept."
+        }
+    }
+}

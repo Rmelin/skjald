@@ -1,0 +1,277 @@
+namespace skjald
+
+pub struct Screen {
+    name: str,
+    branch: str,
+    git: str,
+    sites: Vec<str>,
+    posts: Vec<Post>,
+    totals: Totals,
+    labels: Vec<str> = ["Dashboard", "Articles", "Microposts", "Drafts", "Warnings", "Sites", "Settings", "Deployments", "Calendar", "Media", "Statistics"],
+    stats: Stats = Stats {},
+    cal: Calendar = Calendar {},
+    records: Vec<Run> = [],
+    operation: str = "",
+    review: str = "",
+    destination: str = "",
+    section: u64 = 0,
+    focus: bool = false,
+    cursor: u64 = 0,
+    visible: Vec<u64> = [],
+    detail: bool = false,
+    help: bool = false,
+    typing: bool = false,
+    query: str = "",
+    icons: bool = true,
+    theme: str = "mocha",
+    next_site: str = "",
+    refresh: bool = false,
+    notice: str = "",
+    changed: bool = false,
+    form: Composer = Composer {},
+    edit: bool = false,
+    importer: ImportView = ImportView {},
+    library: Library = Library {},
+    previews: bool = true,
+    monochrome: bool = false,
+    requested: str = "",
+    thumb: Thumbnail = Thumbnail {},
+    request_import: bool = false,
+    fixes: FixView = FixView {},
+}
+
+pub fn filter_posts(mut s: Screen) {
+    s.visible.clear()
+    s.cursor = 0
+    s.detail = false
+    if s.section == 8 {
+        for event in s.cal.entries {
+            if event.day == s.cal.day { s.visible.push(event.index) }
+        }
+        return
+    }
+    let needle = fold(s.query)
+    for i in 0..s.posts.len() {
+        let p = s.posts[i]
+        let include = match s.section {
+            0 => true,
+            1 => !p.micro,
+            2 => p.micro,
+            3 => p.draft,
+            4 => !p.issue.is_empty(),
+            _ => false,
+        }
+        if include && (needle.is_empty() || p.search_text.contains(needle)) {
+            s.visible.push(i)
+        }
+    }
+}
+
+pub fn change_section(mut s: Screen, index: u64) {
+    s.section = index
+    s.query = ""
+    filter_posts(mut s)
+    if index == 10 {
+        s.stats = statistics(s.posts, s.cal, stats_year(s.cal))
+        let today = std.time.parse_date(s.cal.today) ?? return
+        s.cursor = today.month.to_u64() - 1
+    }
+}
+
+pub fn row_count(s: Screen) -> u64 {
+    if s.section == 5 { return s.sites.len() }
+    if s.section == 6 { return 2 }
+    if s.section == 7 { return s.records.len() }
+    if s.section == 10 { return s.stats.months.len() + s.stats.upcoming.len() }
+    s.visible.len()
+}
+
+pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
+    let .Key { code, kind, mods, .. } = ev else { return .None }
+    if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+    s.notice = ""
+    let enter = code == terminal.KEY_ENTER
+    let esc = code == terminal.KEY_ESCAPE
+    if s.fixes.active { return fix_key(mut s, code, kind) }
+    if s.library.active { return media_key(mut s, code) }
+    if s.importer.active {
+        if kind == terminal.KEY_REPEAT && (code == 'Y' || code == 'y') { return .None }
+        return import_key(mut s.importer, code)
+    }
+    if s.form.active {
+        if kind == terminal.KEY_REPEAT && enter { return .None }
+        return compose_key(mut s, code)
+    }
+    if !s.cal.mode.is_empty() {
+        if esc { s.cal.mode = "" }
+        else if enter && kind == terminal.KEY_PRESS {
+            s.operation = "schedule"
+            return .Quit
+        } else if code == terminal.KEY_TAB { s.cal.input = "" }
+        else { input_key(mut s.cal.input, code) }
+        return .Redraw
+    }
+    if s.typing {
+        if enter || esc {
+            s.typing = false
+            if esc { s.query = "" }
+        } else { input_key(mut s.query, code) }
+        filter_posts(mut s)
+        return .Redraw
+    }
+    if !s.review.is_empty() {
+        if esc || code == 'q' { s.review = "" }
+        else if enter && kind == terminal.KEY_PRESS {
+            s.operation = s.review.clone()
+            return .Quit
+        }
+        return .Redraw
+    }
+    if code == 'q' { return .Quit }
+    if code == '?' || s.help {
+        if code == '?' || esc || enter { s.help = !s.help }
+        return .Redraw
+    }
+    if code == 'T' {
+        change_section(mut s, 10)
+        s.focus = true
+    } else if s.section == 10 && s.focus && !s.stats.months.is_empty() &&
+        (enter || code == '[' || code == ']' || code == 't' || code == terminal.KEY_TAB) {
+        if code == 't' { change_section(mut s, 10) }
+        else if code == terminal.KEY_TAB {
+            if s.cursor >= 12 { s.cursor = 0 }
+            else if !s.stats.upcoming.is_empty() { s.cursor = 12 }
+            else { s.notice = "No upcoming events." }
+        } else if enter {
+            let upcoming = s.cursor >= 12
+            let selected = s.cursor
+            s.cal.day = if upcoming { s.stats.upcoming[s.cursor - 12].day.clone() } else { s.stats.months[s.cursor].day.clone() }
+            change_section(mut s, 8)
+            if upcoming {
+                let target = s.stats.upcoming[selected - 12]
+                let i: u64 = 0
+                for event in s.cal.entries {
+                    if event.day != target.day { continue }
+                    if event.index == target.index && event.expiry == target.expiry { s.cursor = i
+                        break
+                    }
+                    i += 1
+                }
+            }
+        } else {
+            let day = shift_day(s.stats.months[0].day, 0, if code == '[' { -12 } else { 12 })
+            s.stats = statistics(s.posts, s.cal, day[0..4].clone())
+            if s.cursor >= 12 { s.cursor = 0 }
+        }
+    } else if code == 'C' {
+        change_section(mut s, 8)
+        s.focus = true
+    } else if s.focus && (code == 'S' || code == 'X' || code == 'U' || code == 'R') && s.cursor < s.visible.len() {
+        s.cal.mode = match code {
+            'S' => "set",
+            'X' => "expire",
+            'U' => "cancel",
+            _ => "clear",
+        }
+        s.cal.input = if code == 'S' { "${s.cal.day} 09:00" } else if code == 'X' { "${s.cal.day} 23:59" } else { "" }
+    } else if s.section == 8 && s.focus && !s.detail && (code == 'h' || code == 'l' || code == 'j' || code == 'k' ||
+        code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT || code == terminal.KEY_UP || code == terminal.KEY_DOWN ||
+        code == '[' || code == ']' || code == 't') {
+        let days: i64 = if code == 'h' || code == terminal.KEY_LEFT { -1 }
+            else if code == 'l' || code == terminal.KEY_RIGHT { 1 }
+            else if code == 'j' || code == terminal.KEY_DOWN { 7 }
+            else if code == 'k' || code == terminal.KEY_UP { -7 } else { 0 }
+        let months: i64 = if code == '[' { -1 } else if code == ']' { 1 } else { 0 }
+        s.cal.day = if code == 't' { s.cal.today.clone() } else { shift_day(s.cal.day, days, months) }
+        filter_posts(mut s)
+    } else if s.section == 8 && code == 'D' {
+        change_section(mut s, 3)
+        s.focus = true
+        s.notice = "Choose a draft · S schedule for ${s.cal.day}"
+    } else if s.section == 8 && code == terminal.KEY_TAB && !s.visible.is_empty() {
+        s.cursor = (s.cursor + 1) % s.visible.len()
+    } else if code == 'W' {
+        change_section(mut s, 4)
+        s.focus = true
+    } else if s.section == 4 && (code == 'f' || code == 'F' || code == 'u' || code == 'i' || code == 'L') {
+        if (code == 'f' || code == 'i') && s.cursor >= s.visible.len() { return .None }
+        s.operation = match code {
+            'F' => "fix-all",
+            'i' => "ignore",
+            'u' => "undo",
+            'L' => "fix-history",
+            _ => "fix",
+        }
+        return .Quit
+    } else if code == ' ' && s.section <= 4 {
+        s.previews = !s.previews
+    } else if code == 'M' || (s.section == 9 && (enter || code == 'l' || code == terminal.KEY_RIGHT)) {
+        s.operation = "media"
+        return .Quit
+    } else if code == 'v' || code == 'b' {
+        s.operation = if code == 'v' { "preview" } else { "build" }
+        return .Quit
+    } else if code == 'p' || code == 'd' {
+        s.review = if code == 'p' { "publish" } else { "dry-run" }
+    } else if code == 'H' {
+        change_section(mut s, 7)
+        s.focus = true
+    } else if code == 'i' {
+        s.request_import = true
+        return .Quit
+    } else if code == 'n' || code == 'm' {
+        s.form = Composer { active: true, micro: code == 'm' }
+        if s.section == 8 { s.form.values[5] = "${s.cal.day} 09:00" }
+    } else if code == 'e' {
+        if s.focus && s.cursor < s.visible.len() {
+            s.edit = true
+            return .Quit
+        }
+        s.notice = "Select a post with l or Enter first."
+    } else if code == 's' {
+        change_section(mut s, 5)
+        s.focus = true
+    } else if code == 'r' {
+        s.refresh = true
+        return .Quit
+    } else if code == '/' {
+        if s.section > 4 { change_section(mut s, 0) }
+        s.focus = true
+        s.detail = false
+        s.typing = true
+    } else if esc || code == 'h' || code == terminal.KEY_LEFT {
+        if s.detail { s.detail = false }
+        else if esc && !s.query.is_empty() {
+            s.query = ""
+            filter_posts(mut s)
+        } else if s.focus { s.focus = false }
+        else { change_section(mut s, 0) }
+    } else if code == 'j' || code == terminal.KEY_DOWN || code == 'k' || code == terminal.KEY_UP {
+        let down = code == 'j' || code == terminal.KEY_DOWN
+        if s.focus {
+            if down && s.cursor + 1 < row_count(s) { s.cursor += 1 }
+            if !down && s.cursor > 0 { s.cursor -= 1 }
+        } else {
+            let index = s.section
+            if down && index + 1 < s.labels.len() { index += 1 }
+            if !down && index > 0 { index -= 1 }
+            change_section(mut s, index)
+        }
+    } else if enter || code == 'l' || code == terminal.KEY_RIGHT {
+        if !s.focus { s.focus = true }
+        else if s.section == 5 && s.cursor < s.sites.len() {
+            s.next_site = s.sites[s.cursor].clone()
+            return .Quit
+        } else if s.section == 6 {
+            s.changed = true
+            if s.cursor == 0 {
+                s.theme = match s.theme {
+                    "mocha" => "latte",
+                    "latte" => "nord",
+                    _ => "mocha",
+                }
+            } else { s.icons = !s.icons }
+        } else if !s.visible.is_empty() || (s.section == 7 && !s.records.is_empty()) { s.detail = !s.detail }
+    } else { return .None }
+    .Redraw
+}

@@ -1,0 +1,112 @@
+namespace skjald
+
+pub struct Composer {
+    active: bool = false,
+    micro: bool = false,
+    review: bool = false,
+    save: bool = false,
+    field: u64 = 0,
+    values: Vec<str> = ["", "", "", "", "", "", "", ""],
+}
+
+pub fn draft_from(form: Composer) -> Draft {
+    Draft {
+        micro: form.micro, text: form.values[0].clone(), tags: form.values[1].clone(),
+        categories: form.values[2].clone(), description: form.values[3].clone(),
+        expires: form.values[4].clone(), publish: form.values[5].clone(), image: form.values[6].trim(),
+        slug: form.values[7].clone(),
+    }
+}
+
+pub fn input_key(mut text: str, code: u32) {
+    if code == terminal.KEY_BACKSPACE {
+        if !text.is_empty() {
+            let end = text.floor_char_boundary(text.len() - 1)
+            text = text[0..end].clone()
+        }
+    } else if code >= 32 && code < 1114112 && (code < 55296 || code > 63743) {
+        std.text.push_char(mut text, std.text.Char(code))
+    }
+}
+
+pub fn compose_key(mut s: Screen, code: u32) -> tui.Action {
+    if code == terminal.KEY_ESCAPE {
+        if s.form.review { s.form.review = false }
+        else { s.form = Composer {} }
+        return .Redraw
+    }
+    if s.form.review {
+        if code == terminal.KEY_ENTER || code == 'e' {
+            s.form.save = true
+            s.edit = code == 'e'
+            return .Quit
+        }
+        return .None
+    }
+    let count: u64 = if s.form.micro { 7 } else { 8 }
+    if code == terminal.KEY_ENTER {
+        if s.form.values[0].trim().is_empty() {
+            s.form.field = 0
+            s.notice = "Enter a title or text first."
+        } else { s.form.review = true }
+    } else if code == terminal.KEY_DOWN || code == terminal.KEY_TAB {
+        s.form.field = (s.form.field + 1) % count
+    } else if code == terminal.KEY_UP {
+        s.form.field = (s.form.field + count - 1) % count
+    } else {
+        let i = s.form.field
+        input_key(mut s.form.values[i], code)
+    }
+    .Redraw
+}
+
+pub fn terminal_input(mut s: Screen, ev: terminal.Event, rx: [u8]) -> tui.Action {
+    if ev is .Paste { span } {
+        let start = span.off.to_u64()
+        let end = start + span.len.to_u64()
+        if end > rx.len() { return .None }
+        let text = printable(std.text.from_utf8_lossy(rx[start..end]))
+        if s.library.active && s.library.typing {
+            s.library.query.push(text)
+            search_media(mut s.library)
+        } else if s.form.active && !s.form.review {
+            let index = s.form.field
+            s.form.values[index].push(text)
+        } else if !s.cal.mode.is_empty() {
+            s.cal.input.push(text)
+        } else if s.typing {
+            s.query.push(text)
+            filter_posts(mut s)
+        }
+        return .Redraw
+    }
+    handle(mut s, ev)
+}
+
+pub fn draw_form(form: Composer, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    let kind = if form.micro { "micropost" } else { "article" }
+    let heading = if form.review { "Review" } else { "New" }
+    line(mut v, " $heading $kind  ·  Draft", p.accent, p.base, true)
+    let first = if form.micro { "Text" } else { "Title" }
+    let labels = [first, "Tags", "Categories", "Description", "Expires", "Publish", "Image", "Slug"]
+    let hints = ["required", "comma-separated", "comma-separated", "optional", "7d or RFC 3339", "RFC 3339", "local file path", "from title"]
+    let count: u64 = if form.micro { 7 } else { 8 }
+    let active = if form.review { 0 } else { form.field }
+    let page = rows - 6
+    let start = (active / page) * page
+    for i in start..std.num.min(start + page, count) {
+        let value = form.values[i].clone()
+        let caret = if !form.review && i == active { "▏" } else { "" }
+        if i == 7 && (value.is_empty() || form.review) {
+            let slug = if value.is_empty() { slugify(form.values[0]) } else { slugify(value) }
+            value = move slug
+        }
+        if value.is_empty() && i != active { value = "(${hints[i]})" }
+        choice(mut v, "${labels[i]}: $value$caret", !form.review && i == active, p)
+    }
+    if form.review {
+        line(mut v, " Save as draft? Nothing will be published.", p.yellow, p.base, true)
+    } else {
+        line(mut v, " ${active + 1}/$count · ${hints[active]}", p.muted, p.base, false)
+    }
+}

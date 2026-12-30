@@ -1,0 +1,344 @@
+namespace skjald
+
+@derive(std.Json)
+pub struct RepairRecord {
+    batch: str,
+    at: str,
+    action: str,
+    path: str,
+    issue: str,
+    before: str,
+    after: str,
+    reverted: bool = false,
+}
+
+pub struct Repair {
+    path: str,
+    issue: str,
+    action: str = "fix",
+    deadline: i64 = 0,
+    before: str = "",
+    after: str = "",
+    image: Bundle = Bundle {},
+    reason: str = "",
+}
+
+pub struct Repairs {
+    items: Vec<Repair> = [],
+    batch: str = "",
+    error: str = "",
+    token: str = "",
+    rows: Vec<str> = [],
+}
+
+pub fn repair_log(home: str, site: Site) -> str {
+    let key = digest("${site.root}\n${site.name}\n${site.articles}\n${site.micro}")
+    std.path.join(home, "repairs-$key.json")
+}
+
+pub fn repair_history(home: str, site: Site) -> Option<Vec<RepairRecord>> needs { std.sys.Fs } {
+    let path = repair_log(home, site)
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some([]) }
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let records = std.json.decode<Vec<RepairRecord>>(text) ?? return .None
+    .Some(move records)
+}
+
+pub fn inspect_posts(home: str, site: Site, mut posts: Vec<Post>) needs { std.sys.Fs } {
+    let slugs: Set<str> = Set.new()
+    let repeated: Set<str> = Set.new()
+    let active: Set<str> = Set.new()
+    let clashes: Set<str> = Set.new()
+    let reserved: Set<str> = Set.new()
+    for post in posts {
+        let stem = std.text.strip_suffix(post.filename, ".md") ?? post.filename.clone()
+        let _ = reserved.insert("${post.micro}:${slugify(stem)}")
+        if post.slug.is_empty() { continue }
+        let key = "${post.micro}:${fold(post.slug)}"
+        let _ = reserved.insert(key.clone())
+        if !slugs.insert(key.clone()) { let _ = repeated.insert(key.clone()) }
+        if !post.draft && !active.insert(key.clone()) { let _ = clashes.insert(key.clone()) }
+    }
+    let records = repair_history(home, site) ?? []
+    for i in 0..posts.len() {
+        let key = "${posts[i].micro}:${fold(posts[i].slug)}"
+        if repeated.contains(key) && (posts[i].issue.is_empty() || posts[i].issue == "Missing date") {
+            if posts[i].draft {
+                posts[i].issue = "Duplicate draft slug"
+                let stem = std.text.strip_suffix(posts[i].filename, ".md") ?? posts[i].filename.clone()
+                let base = slugify(stem)
+                let number: u64 = 2
+                let candidate = "$base-$number"
+                while !reserved.insert("${posts[i].micro}:$candidate") {
+                    number += 1
+                    candidate = "$base-$number"
+                }
+                if !base.is_empty() { posts[i].proposed_slug = candidate.clone() }
+            }
+            else if clashes.contains(key) { posts[i].issue = "Duplicate slug" }
+        }
+        let p = posts[i]
+        if p.issue.is_empty() || severity(p.issue) == "Error" { continue }
+        for record in records {
+            if record.action == "ignore" && !record.reverted && record.path == p.path && record.issue == p.issue {
+                let raw = repair_read(p.path) ?? break
+                if digest(raw) == record.before { posts[i].issue = "" }
+                break
+            }
+        }
+    }
+}
+
+pub fn repair_read(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8388608) ?? return .None
+    let raw = bytes.to_str() ?? return .None
+    .Some(move raw)
+}
+
+priv fn repair_backup(home: str, text: str) -> str {
+    std.path.join(home, "backups/repair-${digest(text)}.md")
+}
+
+pub fn validate_repair(item: Repair) -> str {
+    if item.action != "fix" { return "" }
+    if item.before == item.after || item.after.len() > 8388608 { return "No change or over 8 MiB." }
+    let post = Post { path: item.path.clone(), micro: false }
+    metadata(item.after, mut post)
+    if !post.issue.is_empty() { return "Review manually: ${post.issue}." }
+    if item.issue == "Missing date" && post.date.is_empty() { return "Missing date." }
+    if item.issue == "Duplicate draft slug" && (!post.draft || post.slug.is_empty() || post.slug != slugify(post.slug)) {
+        return "Use a simple slug and keep draft: true."
+    }
+    if (item.issue == "Empty file" || item.issue == "Missing front matter" || item.issue == "Invalid draft flag") && !post.draft {
+        return "New headers and repaired draft flags must remain drafts."
+    }
+    ""
+}
+
+priv fn propose(post: Post, action: str, image: str, site: Site, zone: time.TimeZone) -> Repair needs { std.sys.Fs } {
+    let item = Repair { path: post.path.clone(), issue: post.issue.clone(), action: action.clone() }
+    let raw = repair_read(post.path) ?? {
+        item.reason = "Cannot safely read UTF-8 Markdown up to 8 MiB."
+        return item
+    }
+    item.before = raw.clone()
+    if action == "ignore" {
+        if severity(post.issue) == "Error" { item.reason = "Errors cannot be ignored." }
+        item.after = raw.clone()
+        return item
+    }
+    if !image.is_empty() && post.issue != "Missing image" {
+        item.reason = "Only missing images accept a replacement."
+        return item
+    }
+    if post.issue == "Missing image" {
+        if image.is_empty() || !post.path.ends_with("/index.md") || raw.split(post.missing).len() != 2 {
+            item.reason = "Select one image for a bundle with a single broken reference."
+            return item
+        }
+        item.image.versioned = true
+        let name = register_image(site, image, mut item.image)
+        if !item.image.error.is_empty() { item.reason = item.image.error.clone()
+            return item
+        }
+        item.after = raw.replace(post.missing, name)
+    } else {
+        let info = std.sys.Fs.lstat(post.path) ?? {
+            item.reason = "Cannot read file details."
+            return item
+        }
+        let date = suggested_date(post.filename, std.time.format_civil(zone.date_time_at(info.modified), "%F"))
+        let .Some(text) = repair_text(post, raw, date) else {
+            item.reason = "Manual review: ${suggestion(post)}"
+            return item
+        }
+        item.after = move text
+    }
+    item.reason = validate_repair(item)
+    item
+}
+
+pub fn repair_diff(mut plan: Repairs) {
+    plan.rows.clear()
+    let keys: Vec<str> = [plan.batch.clone()]
+    let count: u64 = 0
+    for item in plan.items {
+        plan.rows.push("${item.action} · ${item.issue} · ${item.path}")
+        if !item.reason.is_empty() {
+            plan.rows.push("! Skipped: ${item.reason}")
+            continue
+        }
+        count += 1
+        let parts: Vec<str> = [item.path.clone(), item.action.clone(), item.issue.clone(), digest(item.before), digest(item.after)]
+        keys.push(std.json.encode(parts))
+        if item.action == "ignore" || item.action == "unignore" {
+            plan.rows.push("  Change warning visibility only. Content unchanged.")
+            continue
+        }
+        for asset in item.image.assets {
+            keys.push("${asset.source}:${asset.snapshot.changed.ns}:${asset.filename}")
+            plan.rows.push("+ Copy ${asset.source} -> ${asset.filename}")
+        }
+        let a = item.before.split("\n")
+        let b = item.after.split("\n")
+        let start: u64 = 0
+        while start < a.len() && start < b.len() && a[start] == b[start] { start += 1 }
+        let end: u64 = 0
+        while end < a.len() - start && end < b.len() - start && a[a.len() - end - 1] == b[b.len() - end - 1] { end += 1 }
+        if start > 0 { plan.rows.push("  ${a[start - 1]}") }
+        for i in start..a.len() - end { plan.rows.push("- ${a[i]}") }
+        for i in start..b.len() - end { plan.rows.push("+ ${b[i]}") }
+        if end > 0 { plan.rows.push("  ${b[b.len() - end]}") }
+    }
+    plan.rows.push("$count change(s) · no publishing")
+    plan.token = if count == 0 { "" } else { digest(std.json.encode(keys)) }
+}
+
+pub fn plan_repairs(home: str, site: Site, posts: Vec<Post>, target: str, action: str, image: str) -> Repairs
+    needs { std.sys.Fs } {
+    let records = repair_history(home, site) ?? return Repairs { error: "Cannot read repair history." }
+    let plan = Repairs {}
+    if action == "undo" {
+        for r in records {
+            if r.reverted || r.action == "undo" || r.action == "unignore" { continue }
+            if plan.batch.is_empty() { plan.batch = r.batch.clone() }
+            if r.batch != plan.batch { continue }
+            let indexed = find_post(posts, r.path)
+            if indexed.path != r.path { return Repairs { error: "Original post no longer indexed." } }
+            let current = repair_read(r.path) ?? return Repairs { error: "Cannot read original path." }
+            if digest(current) != r.after { return Repairs { error: "File changed after repair: ${r.path}. Undo stopped." } }
+            let item = Repair { path: r.path.clone(), issue: r.issue.clone(), before: current.clone(), action: "undo" }
+            if r.action == "ignore" {
+                item.action = "unignore"
+                item.after = current.clone()
+            } else {
+                let file = std.path.join(home, "backups/repair-${r.before}.md")
+                if r.before.len() != 64 || r.before.contains("/") { return Repairs { error: "Invalid backup key." } }
+                item.after = repair_read(file) ?? return Repairs { error: "Backup missing." }
+                if digest(item.after) != r.before { return Repairs { error: "Backup changed. Undo stopped." } }
+            }
+            plan.items.push(move item)
+        }
+        if plan.items.is_empty() { return Repairs { error: "Nothing to undo." } }
+    } else {
+        let zone = time.load_system(site.timezone) ?? return Repairs { error: "Cannot load site timezone." }
+        let selected = if target.is_empty() { Outcome {} } else { find_post(posts, target) }
+        if !selected.error.is_empty() { return Repairs { error: selected.error.clone() } }
+        for post in posts {
+            if post.issue.is_empty() || (!target.is_empty() && post.path != selected.path) { continue }
+            plan.items.push(propose(post, action, image, site, zone))
+        }
+    }
+    repair_diff(mut plan)
+    plan
+}
+
+priv fn safe_current(site: Site, item: Repair) -> bool needs { std.sys.Fs } {
+    let full = std.sys.Fs.resolve(item.path) ?? return false
+    for folder in [site.articles.clone(), site.micro.clone()] {
+        if folder.is_empty() || !item.path.starts_with("$folder/") { continue }
+        let root = std.sys.Fs.resolve(folder) ?? return false
+        if full != "$root${item.path[folder.len()..]}" || !full.starts_with("$root/") { return false }
+        let info = std.sys.Fs.lstat(item.path) ?? return false
+        return info.kind == .File && info.nlink <= 1 && read_matches(item.path, item.before)
+    }
+    false
+}
+
+priv fn read_matches(path: str, expected: str) -> bool needs { std.sys.Fs } {
+    let raw = repair_read(path) ?? return false
+    raw == expected
+}
+
+priv fn save_repair(site: Site, item: Repair) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if item.action == "ignore" || item.action == "unignore" { return "" }
+    if !item.image.assets.is_empty() {
+        let asset = item.image.assets[0]
+        let dir = std.path.parent(item.path) ?? return "Missing bundle."
+        let temp = std.r#test.TempDir.with_prefix("skjald-fix")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        if !prepare_image(site, asset, temp.path())? { return "Cannot prepare replacement image." }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(temp.join(asset.filename)?, 67108864)?
+        let dest = std.path.join(dir, asset.filename)
+        if std.sys.Fs.exists(dest)? {
+            let old = std.sys.Fs.read_regular_bounded_nofollow(dest, 67108864)?
+            if !std.bytes.eq(old.view_of(), bytes.view_of()) { return "Image collision." }
+        } else { exclusive_write(dest, bytes.view_of())? }
+    }
+    let permissions = std.sys.Fs.lstat(item.path)?.mode.to_u32() & 511u32
+    let file = std.sys.AtomicFile.create(item.path, permissions)?
+    file.write_all(item.after) catch {
+        e => {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        },
+    }
+    if !safe_current(site, item) {
+        std.sys.AtomicFile.abort(move file)
+        return "File changed during review."
+    }
+    std.sys.AtomicFile.commit(move file)?
+    ""
+}
+
+pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    if !plan.error.is_empty() || plan.token.is_empty() { return "No applicable change." }
+    let .Some(lock) = std.sys.Fs.try_lock_path(std.path.join(home, "publish.lock"))? else { return "Another operation is running." }
+    defer std.sys.Fs.Lock.release(move lock)
+    let records = repair_history(home, site) ?? return "Invalid repair history."
+    let posts = collect(site, "", false)?
+    inspect_posts(home, site, mut posts)
+    if !plan.batch.is_empty() && plan_repairs(home, site, posts, "", "undo", "").token != plan.token { return "History changed. Review again." }
+    let backups = std.path.join(home, "backups")
+    if !std.sys.Fs.exists(backups)? { std.sys.Fs.create_dir_mode(backups, 448u32)? }
+    if std.sys.Fs.lstat(backups)?.kind != .Dir { return "Unsafe backup directory." }
+    for item in plan.items {
+        if !item.reason.is_empty() { continue }
+        if !safe_current(site, item) || !validate_repair(item).is_empty() { return "Unsafe or changed file: ${item.path}" }
+        let valid = false
+        for post in posts {
+            if post.path != item.path { continue }
+            if item.action == "schedule" {
+                if item.deadline != 0 && std.sys.Clock.wall().ns >= item.deadline { return "Schedule time passed. Review again." }
+                if item.issue == "set" && (post.issue == "Duplicate draft slug" || post.issue == "Duplicate slug") { return "Duplicate slug." }
+                valid = true
+            } else if !plan.batch.is_empty() || post.issue == item.issue { valid = true }
+        }
+        if !valid { return "Warning changed. Review again." }
+        if item.issue == "Duplicate draft slug" && item.action == "fix" {
+            let proposed = Post { path: item.path.clone(), micro: false }
+            metadata(item.after, mut proposed)
+            for other in posts {
+                if other.path != item.path && (fold(other.slug) == proposed.slug || slugify(other.filename) == proposed.slug) {
+                    return "Proposed slug is already in use."
+                }
+            }
+        }
+        if item.before != item.after {
+            let path = repair_backup(home, item.before)
+            if !std.sys.Fs.exists(path)? { exclusive_write(path, item.before)? }
+            if !read_matches(path, item.before) { return "Backup verification failed." }
+        }
+    }
+    let now = std.sys.Clock.wall()
+    let batch = digest("${now.ns}:${plan.token}:${records.len()}")
+    let log = repair_log(home, site)
+    for item in plan.items {
+        if !item.reason.is_empty() { continue }
+        let error = save_repair(site, item)?
+        if !error.is_empty() { return error }
+        if !read_matches(item.path, item.after) { return "Result changed on disk. Check backups." }
+        if !plan.batch.is_empty() {
+            for i in 0..records.len() {
+                if records[i].batch == plan.batch && records[i].path == item.path { records[i].reverted = true }
+            }
+        }
+        let row = RepairRecord { batch: batch.clone(), at: std.time.format_rfc3339(now), action: item.action.clone(),
+            path: item.path.clone(), issue: item.issue.clone(), before: digest(item.before), after: digest(item.after) }
+        records.insert(0, move row) ?? return "Cannot update history."
+        std.sys.Fs.write_atomic(log, std.json.encode_pretty(records)) ?? return "Change saved but logging failed. Inspect backups."
+    }
+    ""
+}

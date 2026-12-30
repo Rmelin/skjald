@@ -1,0 +1,33 @@
+namespace skjald
+
+test "statistics use site dates, exclusive status counts and consecutive 30 day windows" {
+    let now = std.time.parse_rfc3339("2026-01-30T12:00:00Z")?
+    let posts: Vec<Post> = [
+        Post { path: "a", micro: false, date: "2020-03-01", publish: "2025-12-31T23:30:00Z", expires: "2026-01-03" },
+        Post { path: "b", micro: true, date: "2026-01-30" },
+        Post { path: "c", micro: true, date: "2025-12-31" },
+        Post { path: "d", micro: false, date: "2025-12-02" },
+        Post { path: "e", micro: false, date: "2025-12-01" },
+        Post { path: "f", micro: false, date: "2026-02-01", expires: "2026-02-02" },
+        Post { path: "g", micro: true, date: "2026-01-29", draft: true, expires: "2026-02-01" },
+        Post { path: "h", micro: false, draft: true },
+        Post { path: "i", micro: false, date: "invalid" },
+        Post { path: "j", micro: false, date: "2026-01-02", expires: "invalid" },
+        Post { path: "k", micro: false, date: "2026-02-05", expires: "2026-02-03" },
+    ]
+    let cal = calendar(posts, time.TimeZone.fixed(3600, "CET"), "CET", now)
+    let st = statistics(posts, cal, "2026")
+    assert st.published == 4 && st.scheduled == 1 && st.expired == 1
+    assert st.drafts == 2 && st.unknown == 3
+    assert st.recent == 2 && st.previous == 2
+    assert st.months[0].articles == 1 && st.months[0].micro == 1 && st.peak == 2
+    assert st.upcoming.len() == 2 && st.upcoming[1].expiry
+    let past = statistics(posts, cal, "2025")
+    assert past.articles == 2 && past.micro == 1 && past.recent == st.recent
+    assert statistics(posts, cal, "oops").months.is_empty()
+}
+
+test "empty statistics retain twelve empty months" {
+    let st = statistics([], Calendar { today: "2026-12-31" }, "2026")
+    assert st.months.len() == 12 && st.peak == 0 && st.upcoming.is_empty()
+}

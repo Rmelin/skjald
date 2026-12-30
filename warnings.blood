@@ -1,0 +1,138 @@
+namespace skjald
+
+pub fn severity(issue: str) -> str {
+    match issue {
+        "Missing date" => "Info",
+        "Empty file" | "Missing front matter" | "Missing title" | "Missing image" | "Duplicate draft slug" => "Warning",
+        _ => "Error",
+    }
+}
+
+pub fn suggestion(post: Post) -> str {
+    match post.issue {
+        "Empty file" => "Create an empty draft with a title and date.",
+        "Missing front matter" => "Add a YAML draft header. Keep the existing body.",
+        "Missing title" => "Suggest a title from the filename.",
+        "Invalid draft flag" => "Set draft to true and check the YAML.",
+        "Missing date" => "Suggest a date from the name or last modification.",
+        "Missing image" => "Choose a replacement for ${post.missing} from Media.",
+        "Duplicate draft slug" => "Change draft slug '${post.slug}' to '${post.proposed_slug}'. Keep the draft private.",
+        "Duplicate slug" => "Review slug '${post.slug}' in your editor. Check published links before renaming.",
+        _ => "Manual review required. Open the file in your editor.",
+    }
+}
+
+priv fn missing_leaf(dir: str, ref: str) -> bool needs { std.sys.Fs } {
+    let name = ""
+    std.enc.push_percent_decode(mut name, ref) ?? return false
+    if name.contains("/") || name.contains("\\") || name.contains(":") || image_type(name).is_empty() ||
+        printable(name) != name { return false }
+    !(std.sys.Fs.exists(std.path.join(dir, name)) ?? true)
+}
+
+pub fn missing_photo(dir: str, cover: str, text: str) -> str needs { std.sys.Fs } {
+    if missing_leaf(dir, cover) { return cover.clone() }
+    if !text.contains("![") { return "" }
+    let matcher = regex.Matcher.compile(r"`[^`]*`|!\[[^\]]*\]\(([^()]|\([^()]*\))+\)", .{}) ?? return ""
+    let fence = ""
+    for line in text.lines() {
+        let trimmed = line.trim()
+        if !fence.is_empty() {
+            if trimmed.starts_with(fence) { fence = "" }
+            continue
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = trimmed[0..3].clone()
+            continue
+        }
+        if !line.contains("![") { continue }
+        let offset: u64 = 0
+        loop {
+            let .Some(span) = regex.find_at(matcher, line, offset) else { break }
+            offset = span.hi
+            let token = line[span.lo..span.hi].clone()
+            if token.starts_with("`") { continue }
+            let at = token.find("](") ?? continue
+            let ref = token[at + 2..token.len() - 1].trim().split(" \"")[0].clone()
+            if missing_leaf(dir, ref) { return ref }
+        }
+    }
+    ""
+}
+
+pub fn warning_title(name: str) -> str {
+    let stem = std.text.strip_suffix(name, ".md") ?? name.clone()
+    if stem.len() == 10 && suggested_date(stem, "") == stem { return stem }
+    let title = ""
+    let first = true
+    for c in stem.chars() {
+        if c == '-' || c == '_' || c == ' ' {
+            if !first { title.push(" ") }
+            first = true
+        } else {
+            std.text.push_char(mut title, if first { std.text.upper_char(c) } else { c })
+            first = false
+        }
+    }
+    if title.trim().is_empty() { "Untitled" } else { title.trim() }
+}
+
+pub fn suggested_date(name: str, fallback: str) -> str {
+    if name.len() >= 10 && name.floor_char_boundary(10) == 10 {
+        let prefix = name[0..10].clone()
+        if (try std.time.parse_rfc3339("${prefix}T00:00:00Z")).is_ok() { return prefix }
+    }
+    fallback.clone()
+}
+
+// Only touch simple top-level YAML fields; leave the original body byte-for-byte intact.
+pub fn repair_text(post: Post, raw: str, date: str) -> Option<str> {
+    let nl = if raw.contains("\r\n") { "\r\n" } else { "\n" }
+    let title = std.json.encode(warning_title(post.filename))
+    if post.issue == "Empty file" || post.issue == "Missing front matter" {
+        if raw.trim().starts_with("---") || raw.trim().starts_with("+++") || raw.trim().starts_with("{") ||
+            raw.starts_with("\u{feff}") { return .None }
+        return .Some("---${nl}title: $title${nl}date: $date${nl}draft: true${nl}tags: []${nl}categories: []${nl}---$nl$nl$raw")
+    }
+    if !raw.starts_with("---$nl") { return .None }
+    let key = match post.issue {
+        "Missing title" => "title",
+        "Missing date" => "date",
+        "Invalid draft flag" => "draft",
+        "Duplicate draft slug" => "slug",
+        _ => return .None,
+    }
+    let value = if key == "title" { title.clone() } else if key == "date" { date.clone() }
+        else if key == "slug" { std.json.encode(post.proposed_slug) } else { "true" }
+    let start = 3 + nl.len()
+    let tail = raw[start..].clone()
+    let end = tail.find("${nl}---") ?? return .None
+    let head = tail[0..end].clone()
+    let doc = yaml.Doc.parse(head) ?? return .None
+    let .Some(root) = doc.doc_root(0) else { return .None }
+    if doc.kind(root) != .Map || head.trim().starts_with("{") { return .None }
+    if doc.get(root, key) is .Some(id) {
+        if doc.kind(id) != .Scalar { return .None }
+    }
+    let out = "---$nl"
+    let found = false
+    for line in head.split(nl) {
+        if line.starts_with("$key:") {
+            if found { return .None }
+            found = true
+            let old = line[key.len() + 1..].trim()
+            if key == "slug" {
+                if !post.draft || post.proposed_slug.is_empty() { return .None }
+                if old != post.slug && old != std.json.encode(post.slug) && old != "'${post.slug}'" { return .None }
+            } else if key != "draft" && !old.is_empty() && old != "\"\"" && old != "''" { return .None }
+            if old.contains("#") || old.contains("|") || old.contains(">") { return .None }
+            out.push("$key: $value$nl")
+        } else { out.push("$line$nl") }
+    }
+    if !found {
+        if doc.get(root, key).is_some() { return .None }
+        out.push("$key: $value$nl")
+    }
+    out.push(tail[end + nl.len()..])
+    .Some(move out)
+}

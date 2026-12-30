@@ -1,0 +1,215 @@
+namespace skjald
+
+priv fn vault() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in ["/blog", "/notes", "/assets/Attach", "/micro"] {
+        std.sys.Fs.make_dir_all(folder)?
+    }
+    Site {
+        name: "test", root: "/web", articles: "/blog", micro: "/micro",
+        source: "obsidian", notes: "/notes", assets: "/assets",
+    }
+}
+
+test "preview rewrites embedded photos once and preserves the source and code" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        let raw = "---\ntitle: Skov\ndraft: false\ncustom: 123\nimage: /images/image-placeholder.png\n---\n![[Ø 1.jpeg|Sø]]\n![Alt](Assets/Attach/Ø%201.jpeg)\n```\n![[unavailable.png]]\n```\n"
+        std.sys.write_text("/notes/Skov.md", raw)?
+        std.sys.write_text("/assets/Attach/Ø 1.jpeg", "fixture")?
+        let notes = source_notes(site)?
+        assert notes.len() == 1
+        let plan = import_plan(site, notes[0])
+        assert plan.error == ""
+        assert plan.assets.len() == 1
+        assert plan.path == "/blog/skov/index.md"
+        assert plan.text.contains("image: \"1-oe-1.webp\"")
+        assert plan.text.contains("![Sø](1-oe-1.webp \"Sø\")")
+        assert plan.text.contains("![Alt](1-oe-1.webp)")
+        assert plan.text.contains("![[unavailable.png]]")
+        assert plan.text.contains("custom: 123")
+        assert plan.text.contains("draft: true")
+        assert !plan.text.contains("draft: false")
+        assert std.sys.Fs.list("/blog")?.is_empty()
+        assert std.sys.Fs.read_text("/notes/Skov.md")? == raw
+    }
+}
+
+test "plain Markdown source, filename and title conflicts" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        site.source = "markdown"
+        std.sys.write_text("/notes/Øen.md", "A note")?
+        let notes = source_notes(site)?
+        let plan = import_plan(site, notes[0])
+        assert plan.text.contains("title: \"Øen\"")
+        assert write_bundle(plan)?.path == "/blog/oeen/index.md"
+        std.sys.write_text("/notes/Other.md", "---\ntitle: Øen\n---\nnew")?
+        let again = source_notes(site)?
+        assert again[0].duplicate
+        assert again[1].exists
+        assert !import_plan(site, again[0]).error.is_empty()
+        assert !import_plan(site, again[1]).error.is_empty()
+        assert std.sys.Fs.read_text(plan.path)? == plan.text
+    }
+}
+
+test "failed asset lookup never writes to the destination" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.write_text("/outside.jpg", "secret")?
+        for ref in ["../outside.jpg", "%2e%2e/outside.jpg", "/outside.jpg", "missing.jpg"] {
+            std.sys.write_text("/notes/x.md", "![[${ref}]]")?
+            let plan = import_plan(site, source_notes(site)?[0])
+            assert !plan.error.is_empty()
+            assert std.sys.Fs.list("/blog")?.is_empty()
+        }
+    }
+}
+
+test "YAML galleries, cover-only embeds and remote image paths" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.write_text("/assets/leaf.jpg", "sample")?
+        std.sys.write_text("/notes/a.md", "---\ntitle: Leaf\nimages:\n  - leaf.jpg\n  - https://example.org/a.jpg\ncustom: 7\n---\n![[leaf.jpg|cover]]\n")?
+        let plan = import_plan(site, source_notes(site)?[0])
+        assert plan.error == ""
+        assert plan.assets.len() == 1
+        assert plan.text.contains("images: [\"1-leaf.webp\",\"https://example.org/a.jpg\"]")
+        assert plan.text.contains("image: \"1-leaf.webp\"")
+        assert plan.text.contains("custom: 7")
+        assert !plan.text.contains("![[")
+    }
+}
+
+test "vault-root cover and image filenames with parentheses stay inside configured roots" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.write_text("/assets/Attach/cover.jpg", "asset")?
+        std.sys.write_text("/cover.jpg", "outside")?
+        std.sys.write_text("/notes/photo (1).jpg", "photo")?
+        std.sys.write_text("/notes/a.md", "---\ntitle: A\nimage: /cover.jpg\n---\n![Alt](photo%20(1).jpg \"Title\")")?
+        let plan = import_plan(site, source_notes(site)?[0])
+        assert plan.error.is_empty() && plan.assets.len() == 2
+        assert plan.assets[0].source == "/assets/Attach/cover.jpg"
+        assert plan.text.contains("![Alt](2-photo-1.webp \"Title\")")
+    }
+}
+
+test "converter parameters, original image mode and animated GIF" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        site.image_width = 1000
+        site.image_quality = 72
+        let args = convert_args(site, "/photo", "/out")
+        assert args.contains("1000x1000>")
+        assert args.contains("72")
+        assert args.contains("-strip")
+        let plan = Bundle {}
+        std.sys.write_text("/image.gif", "test")?
+        std.sys.write_text("/image.jpg", "test")?
+        assert register_image(site, "/image.gif", mut plan) == "1-image.gif"
+        site.image_format = "original"
+        assert register_image(site, "/image.jpg", mut plan) == "2-image.jpg"
+        assert !plan.assets[0].convert && !plan.assets[1].convert
+    }
+}
+
+test "a local image turns a micropost into a bundle" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.write_text("/photo.jpg", "test")?
+        let d = Draft { micro: true, text: "Hello", image: "/photo.jpg" }
+        let now = std.time.parse_rfc3339("2026-03-01T10:00:00Z")?
+        let plan = draft_plan(site, d, time.TimeZone.utc(), now)?
+        assert plan.path == "/micro/2026-03-01-100000/index.md"
+        assert plan.text.contains("![Photo](1-photo.webp)")
+        assert plan.assets[0].convert
+        assert std.sys.Fs.list("/micro")?.is_empty()
+    }
+}
+
+test "import has separate preview and confirmation actions" {
+    let view = ImportView { active: true, notes: [Note { name: "a.md", slug: "a", exists: false }] }
+    let _ = import_key(mut view, 'y')
+    assert !view.confirm
+    let _ = import_key(mut view, terminal.KEY_ENTER)
+    assert view.request && !view.confirm
+    view.preview.push("draft")
+    let _ = import_key(mut view, terminal.KEY_ESCAPE)
+    assert view.preview.is_empty() && !view.confirm
+    view.preview.push("draft")
+    let _ = import_key(mut view, 'y')
+    assert view.confirm
+}
+
+test "baseline detects source, Hugo and simultaneous edits independently" {
+    let old = Baseline { source: "a", hugo: "b" }
+    assert classify_sync(Baseline {}, old) == "untracked"
+    assert classify_sync(old, old) == "clean"
+    assert classify_sync(old, Baseline { source: "c", hugo: "b" }) == "source"
+    assert classify_sync(old, Baseline { source: "a", hugo: "c" }) == "hugo"
+    assert classify_sync(old, Baseline { source: "c", hugo: "d" }) == "conflict"
+}
+
+test "direction and both texts bind a replacement to the reviewed pair" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.Fs.make_dir_all("/blog/a")?
+        std.sys.write_text("/notes/a.md", "From notes")?
+        std.sys.write_text("/blog/a/index.md", "---\ntitle: A\ndraft: false\n---\nFrom Hugo")?
+        let note = source_notes(site)?[0]
+        let plan = compare_note("/home", site, note, .Forward)
+        assert plan.error.is_empty() && plan.status == "untracked"
+        assert plan.bundle.text.contains("draft: true")
+        let back = compare_note("/home", site, note, .Reverse)
+        assert back.bundle.text.contains("draft: false")
+        assert back.token != plan.token
+        let rows = comparison_lines(plan, note, false)
+        assert rows.contains("From notes") && rows.contains("From Hugo")
+        std.sys.write_text("/notes/a.md", "Changed")?
+        assert compare_note("/home", site, note, .Forward).token != plan.token
+        std.sys.write_text("/blog/a/index.md", "Other")?
+        assert compare_note("/home", site, note, .Reverse).token != back.token
+    }
+}
+
+test "existing flat posts and duplicate source slugs stay blocked" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        std.sys.write_text("/notes/a.md", "One")?
+        std.sys.write_text("/blog/a.md", "Flat")?
+        assert !compare_note("/home", site, source_notes(site)?[0], .Forward).error.is_empty()
+        std.sys.write_text("/notes/A.md", "Two")?
+        for note in source_notes(site)? {
+            assert note.duplicate
+            assert !compare_note("/home", site, note, .Link).error.is_empty()
+        }
+    }
+}
+
+test "media search skips hidden entries and deduplicates overlapping roots" {
+    provide { std.sys.MemFs } {
+        let site = vault()?
+        site.assets = "/notes"
+        std.sys.write_text("/notes/Æble.JPG", "photo")?
+        std.sys.write_text("/notes/.hidden.png", "hidden")?
+        std.sys.write_text("/notes/article.md", "text")?
+        std.sys.write_text("/micro/other.gif", "other")?
+        let lib = Library { photos: media_library(site)?, query: "æble" }
+        search_media(mut lib)
+        assert lib.photos.len() == 2 && lib.matches.len() == 1
+        assert lib.photos[lib.matches[0]].size == 5
+    }
+}
+
+test "existing note needs capital Y and a fresh review after changing direction" {
+    let view = ImportView { active: true, replacing: true, preview: ["review"] }
+    let _ = import_key(mut view, 'y')
+    assert !view.confirm
+    let _ = import_key(mut view, 'r')
+    assert view.reverse && view.request && !view.confirm
+    let _ = import_key(mut view, 'l')
+    assert view.link && !view.reverse
+    let _ = import_key(mut view, 'Y')
+    assert view.confirm
+}

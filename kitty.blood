@@ -1,0 +1,147 @@
+namespace skjald
+
+pub fn use_kitty(caps: terminal.Caps) -> bool needs { std.sys.Env } {
+    let setting = fold(std.sys.Env.var("SKJALD_GRAPHICS") ?? "auto")
+    if setting != "auto" { return setting == "kitty" }
+    if caps.mux != .None || std.sys.Env.var("TMUX").is_some() || std.sys.Env.var("STY").is_some() { return false }
+    let program = fold(std.sys.Env.var("TERM_PROGRAM") ?? "")
+    let term = fold(std.sys.Env.var("TERM") ?? "")
+    caps.kitty_graphics || caps.kind == .Kitty || caps.kind == .Ghostty || caps.kind == .Libghostty ||
+        program == "rex" || program == "ghostty" || program == "kitty" ||
+        term == "xterm-kitty" || term == "xterm-ghostty" || term == "xterm-rex" ||
+        std.sys.Env.var("KITTY_WINDOW_ID").is_some()
+}
+
+pub fn request_preview(mut s: Screen, cols: u64, rows: u64, requests: std.sync.Channel<str>) {
+    let path = preview_path(s, cols, rows)
+    if path == s.requested { return }
+    s.requested = path.clone()
+    if !path.is_empty() && path != s.thumb.path { let _ = requests.try_send(move path) }
+}
+
+pub fn kitty_thumbnail(path: str, png: [u8]) -> Thumbnail {
+    let bad = Thumbnail { path: path.clone() }
+    if png.len() < 33 || std.bytes.load_u32_be(png, 0) != 0x89504e47 ||
+        std.bytes.load_u32_be(png, 4) != 0x0d0a1a0a || std.bytes.load_u32_be(png, 12) != 0x49484452 { return bad }
+    let w = std.bytes.load_u32_be(png, 16).to_u64()
+    let h = std.bytes.load_u32_be(png, 20).to_u64()
+    if w == 0 || w > 1440 || h == 0 || h > 1100 { return bad }
+    Thumbnail { path: path.clone(), width: w, height: h, png: std.enc.base64_str(png, .Standard) }
+}
+
+// Keep the image inside the laid-out canvas using the host's pixel geometry.
+pub fn fit_kitty(area: ui.tokens.Area, ws: terminal.Winsize, img: Thumbnail) -> ui.tokens.Area {
+    let cell_x: u64 = 1
+    let cell_y: u64 = 2
+    if ws.ws_xpixel > 0 && ws.ws_ypixel > 0 && ws.ws_row > 0 && ws.ws_col > 0 {
+        cell_x = ws.ws_xpixel.to_u64() * ws.ws_row.to_u64()
+        cell_y = ws.ws_ypixel.to_u64() * ws.ws_col.to_u64()
+    }
+    let x = img.width * cell_y
+    let y = img.height * cell_x
+    if x == 0 || y == 0 { return area }
+    let w = std.num.min(area.w.to_u64(), std.num.max(1u64, (area.h.to_u64() * x + y / 2) / y)).to_u16()
+    let h = std.num.min(area.h.to_u64(), std.num.max(1u64, (area.w.to_u64() * y + x / 2) / x)).to_u16()
+    ui.tokens.Area { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h }
+}
+
+// Direct transmission works without giving the terminal access to local paths.
+pub fn kitty_frame(id: u32, area: ui.tokens.Area, png: str) -> str {
+    let out = "\x1b7\x1b[${area.y + 1};${area.x + 1}H"
+    let at: u64 = 0
+    while at < png.len() {
+        let end = std.num.min(at + 4096, png.len())
+        let more = if end < png.len() { "1" } else { "0" }
+        if at == 0 {
+            out.push("\x1b_Ga=T,f=100,t=d,i=$id,c=${area.w},r=${area.h},C=1,q=2,m=$more;")
+        } else { out.push("\x1b_Gm=$more,q=2;") }
+        out.push(png[at..end])
+        out.push("\x1b\\")
+        at = end
+    }
+    out.push("\x1b8")
+    out
+}
+
+pub fn kitty_delete(id: u32) -> str {
+    "\x1b_Ga=d,d=I,i=$id,q=2;\x1b\\"
+}
+
+// The image must be placed after the text frame flush, on the same thread.
+pub fn kitty_screen(mut rt: tui.Runtime<u8>, mut s: Screen, cfg: tui.RunConfig, wake: terminal.WakeChannel,
+    requests: std.sync.Channel<str>, results: std.sync.Channel<Thumbnail>) -> i32
+    needs { std.sys.Env, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    let host = tui.open_host(cfg)
+    if !host.is_tty() { return terminal.Host.close(move host) }
+    let ws = host.size()
+    if ws.ws_col > 0 && ws.ws_row > 0 {
+        rt.resize(ws.ws_col, ws.ws_row)
+        rt.note_host_size(ws)
+    }
+    let id = std.sys.Process.pid()
+    let shown = ""
+    let position: Option<ui.tokens.Area> = .None
+    let scratch: [u8; 4096] = [0; 4096]
+    let events: Vec<terminal.Event> = []
+    let quit = false
+    let failed = false
+    while !quit && host.is_tty() {
+        if results.len() > 0 {
+            let _ = receive_thumbnail(mut s, results)
+            rt.mark_dirty()
+        }
+        if rt.is_dirty() {
+            request_preview(mut s, rt.cols.to_u64(), rt.rows.to_u64(), requests)
+            let _ = rt.render(host.now()) { mut v => draw(s, mut v) }
+            let area = tui.canvas_area_by_tag(rt.view.decl, rt.laid, 1)
+            if !shown.is_empty() && (shown != s.requested || position != area) {
+                if !host.write(kitty_delete(id)) { failed = true
+                    break
+                }
+                shown = ""
+            }
+            if !rt.flush(mut host) { failed = true
+                break
+            }
+            if area is .Some(rect) {
+                if shown.is_empty() && !s.thumb.png.is_empty() && s.thumb.path == s.requested {
+                    let fit = fit_kitty(rect, host.size(), s.thumb)
+                    if !host.write(kitty_frame(id, fit, s.thumb.png)) { failed = true
+                        break
+                    }
+                    shown = s.thumb.path.clone()
+                    position = area
+                }
+            }
+        }
+        rt.compact_rx()
+        let deadline = rt.keys.wait_deadline(0)
+        let ready = rt.poll_host(mut host, wake, deadline, mut scratch)
+        if ready < 0 { failed = true
+            break
+        }
+        if (ready & (terminal.WAIT_RESIZE | terminal.WAIT_RESUMED)) != 0 {
+            position = .None
+            rt.mark_dirty()
+        }
+        events.clear()
+        rt.step_host_bytes("", false, host.now(), mut events)
+        for ev in events {
+            let _ = rt.route_event(ev)
+            if ev is .Key { code, kind, mods, .. } {
+                if kind != terminal.KEY_RELEASE && (code == 3 || ((mods & terminal.MOD_CTRL) != 0 && (code == 'c' || code == 'C'))) {
+                    quit = true
+                    break
+                }
+            }
+            let action = terminal_input(mut s, ev, rt.rx.view_of())
+            if action == .Quit { quit = true
+                break
+            }
+            if action == .Redraw { rt.mark_dirty() }
+        }
+    }
+    if !shown.is_empty() { let _ = host.write(kitty_delete(id)) }
+    let status = terminal.Host.close(move host)
+    if failed { 1 } else { status }
+}

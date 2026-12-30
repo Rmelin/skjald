@@ -1,0 +1,60 @@
+namespace skjald
+
+@derive(std.Json)
+pub struct Run {
+    site: str,
+    root: str,
+    action: str,
+    started: str,
+    dry: bool,
+    status: str = "incomplete",
+    stage: str = "validation",
+    detail: str = "",
+    revision: str = "",
+}
+
+pub fn history_path(home: str) -> str {
+    std.path.join(home, "history.json")
+}
+
+pub fn history(home: str) -> Option<Vec<Run>> needs { std.sys.Fs } {
+    let path = history_path(home)
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some([]) }
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let records = std.json.decode<Vec<Run>>(text) ?? return .None
+    .Some(move records)
+}
+
+pub fn save_run(home: str, previous: Vec<Run>, run: Run) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let records: Vec<Run> = [run.clone()]
+    for item in previous {
+        if records.len() >= 200 { break }
+        records.push(item.clone())
+    }
+    std.sys.Fs.write_atomic(history_path(home), std.json.encode_pretty(records))?
+}
+
+pub fn run_label(run: Run) -> str {
+    let mode = if run.dry { "plan" } else { run.action.clone() }
+    let stamp = run.started.replace("T", " ").replace("Z", " UTC")
+    "$stamp  $mode  ${run.status} · ${run.stage}"
+}
+
+pub fn site_history(home: str, site: Site) -> Vec<Run> needs { std.sys.Fs } {
+    let runs: Vec<Run> = []
+    let .Some(records) = history(home) else { return runs }
+    for run in records {
+        if run.site == site.name && run.root == site.root { runs.push(run.clone()) }
+    }
+    runs
+}
+
+pub fn show_history(home: str, site: Site) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if history(home).is_none() { return problem("Cannot read history.json.") }
+    let runs = site_history(home, site)
+    if runs.is_empty() { std.sys.Stdio.write_out("No builds or deployments for ${site.name}.\n")? }
+    for run in runs {
+        std.sys.Stdio.write_out("${printable(run_label(run))}  ${printable(run.detail)}  ${printable(run.revision)}\n")?
+    }
+    0
+}

@@ -1,0 +1,97 @@
+namespace skjald
+
+priv fn test_site() -> Site {
+    Site { name: "test", root: "/web", articles: "/web/content/blog", micro: "" }
+}
+
+test "production build excludes drafts and preview binds locally" {
+    let cfg = Publishing { preview_port: 1515, layout_dir: "/extra layouts" }
+    let preview = preview_args(cfg)
+    assert preview.contains("--buildDrafts")
+    assert preview.contains("127.0.0.1")
+    assert preview.contains("1515")
+    assert preview.contains("--renderToMemory")
+    let build = build_args(cfg, "/temp output")
+    assert build.contains("--buildDrafts=false")
+    assert build.contains("--buildExpired=false")
+    assert build.contains("--buildFuture=false")
+    assert build.contains("/extra layouts") && preview.contains("/extra layouts")
+    assert build.contains("/temp output")
+}
+
+test "deployment rejects absent, empty and escaping build outputs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/out")?
+        let site = test_site()
+        assert !verify_output(site, "/out").is_empty()
+        std.sys.write_text("/out/index.html", "")?
+        assert !verify_output(site, "/out").is_empty()
+        std.sys.write_text("/out/index.html", "Page")?
+        assert verify_output(site, "/out").is_empty()
+        site.publishing.required = ["../outside"]
+        std.sys.write_text("/outside", "Wrong file")?
+        assert !verify_output(site, "/out").is_empty()
+    }
+}
+
+test "rsync dry-run is distinct and protects certificate challenges" {
+    let cfg = Publishing { method: "rsync", target: "test@example.invalid:~/site", port: 33, delete: true }
+    let dry = transfer_args(cfg, "/out", true)
+    let live = transfer_args(cfg, "/out", false)
+    assert dry.contains("--dry-run") && !live.contains("--dry-run")
+    assert dry.contains("--delete") && live.contains("--delete")
+    assert dry.contains("--filter=protect .well-known/acme-challenge/***")
+    assert dry.contains("/out/")
+    assert dry.contains(cfg.target)
+    assert std.text.join(dry, " ").contains("ssh -p 33 ")
+    assert transfer_args(Publishing { method: "script", script: ["/bin/false"] }, "/out", true).is_empty()
+}
+
+test "refuse ambiguous rsync targets and recursive local outputs" {
+    provide { std.sys.MemFs } {
+        let site = test_site()
+        site.publishing = Publishing { method: "rsync", target: "test@example.invalid:~/site" }
+        assert target_error(site).is_empty()
+        for target in ["host:/", "host:~/", "host:../root", "-e:dir", "host:site;date", "host::module"] {
+            site.publishing.target = target.clone()
+            assert !target_error(site).is_empty()
+        }
+        std.sys.Fs.make_dir_all("/web/output")?
+        site.publishing = Publishing { method: "local", target: "/web/output" }
+        assert !target_error(site).is_empty()
+    }
+}
+
+test "approval requires terminal and exact site and action" {
+    provide { std.sys.Stdio.Capture } {
+        let site = test_site()
+        std.sys.Stdio.Capture.set_tty(false)
+        assert !approve("publish", site)
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Stdio.Capture.feed_text("deploy test\n")
+        assert !approve("publish", site)
+        std.sys.Stdio.Capture.feed_text("publish test\n")
+        assert approve("publish", site)
+    }
+}
+
+test "history scopes records and preserves unsuccessful outcomes" {
+    provide { std.sys.MemFs } {
+        let site = test_site()
+        let run = Run {
+            site: site.name.clone(), root: site.root.clone(), action: "publish", started: "2026-01-01T10:00:00Z",
+            dry: false, status: "failed", stage: "push",
+        }
+        save_run("/", [], run)?
+        let previous = site_history("/", site)
+        assert previous.len() == 1
+        assert previous[0].status == "failed"
+        run.status = "dry-run"
+        run.dry = true
+        save_run("/", previous, run)?
+        let records = site_history("/", site)
+        assert records.len() == 2 && records[0].dry
+        site.root = "/other"
+        assert site_history("/", site).is_empty()
+    }
+}

@@ -1,0 +1,66 @@
+namespace skjald
+
+pub fn repair_history_rows(home: str, site: Site) -> Vec<str> needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    let records = repair_history(home, site) ?? return ["Cannot read repair history."]
+    for r in records {
+        let status = if r.reverted { " (undone)" } else { "" }
+        rows.push("${r.at}  ${r.action}$status · ${r.issue} · ${r.path}")
+        if r.action == "fix" || r.action == "schedule" || r.action == "undo" { rows.push("  Backup: $home/backups/repair-${r.before}.md") }
+    }
+    if rows.is_empty() { rows.push("No repairs recorded.") }
+    rows
+}
+
+pub fn repair_command(home: str, site: Site, args: Args) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let listing = args.words[0] == "warnings"
+    let target = args.words.get_cloned(1) ?? ""
+    if args.words.len() > 2 || args.reverse || args.link || args.drafts || args.micro || args.edit ||
+        args.slug.is_some() || args.tags.is_some() || args.description.is_some() || args.categories.is_some() ||
+        args.publish.is_some() || args.expires.is_some() || (args.apply && args.dry_run) ||
+        (!args.apply && args.approve.is_some()) || (args.undo && args.all) ||
+        ((args.undo || args.all || args.history || listing) && args.words.len() != 1) ||
+        ((listing || args.history) && (args.apply || args.undo || args.all || args.ignore || args.image.is_some())) ||
+        (listing && args.history) || ((args.ignore || args.image.is_some()) && target.is_empty()) ||
+        (args.ignore && args.image.is_some()) || (args.apply && target.is_empty() && !args.undo && !args.all) {
+        return problem(usage())
+    }
+    if args.history {
+        for row in repair_history_rows(home, site) { std.sys.Stdio.write_out("${printable(row)}\n")? }
+        return 0
+    }
+    let posts = collect(site, "", false)?
+    inspect_posts(home, site, mut posts)
+    if listing {
+        for p in posts {
+            if !p.issue.is_empty() {
+                std.sys.Stdio.write_out("${severity(p.issue)}\t${p.issue}\t${printable(p.path)}\n  ${printable(suggestion(p))}\n")?
+            }
+        }
+        std.sys.Stdio.write_out("${summary(posts).issues} finding(s)\n")?
+        return 0
+    }
+    let action = if args.undo { "undo" } else if args.ignore { "ignore" } else { "fix" }
+    let image = args.image.clone() ?? ""
+    if !image.is_empty() { image = std.sys.Fs.resolve(image)? }
+    let plan = plan_repairs(home, site, posts, target, action, image)
+    if !plan.error.is_empty() { return problem(printable(plan.error)) }
+    for row in plan.rows { std.sys.Stdio.write_out("${printable(row)}\n")? }
+    if plan.token.is_empty() {
+        if args.apply || !target.is_empty() { return problem("No automatic repair available.") }
+        return 0
+    }
+    if !args.apply {
+        let flag = if !args.undo && target.is_empty() && !args.all { "--all " } else { "" }
+        std.sys.Stdio.write_out("Preview only. Repeat with ${flag}--apply --approve ${plan.token}\n")?
+        return 0
+    }
+    if args.approve != .Some(plan.token.clone()) { return problem("Missing or stale approval. Preview again.") }
+    let err = apply_repairs(home, site, plan)?
+    if !err.is_empty() { return problem(printable(err)) }
+    let updated = collect(site, "", false)?
+    inspect_posts(home, site, mut updated)
+    std.sys.Stdio.write_out("Completed · ${summary(updated).issues} finding(s) remaining. See skjald fix --history.\n")?
+    0
+}

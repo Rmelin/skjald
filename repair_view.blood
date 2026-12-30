@@ -1,0 +1,122 @@
+namespace skjald
+
+pub struct FixView {
+    active: bool = false,
+    lines: Vec<str> = [],
+    scroll: u64 = 0,
+    confirm: bool = false,
+    editable: bool = false,
+    request: str = "",
+}
+
+pub fn fix_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
+    if s.library.active {
+        if !s.library.typing && code == terminal.KEY_ENTER && s.library.cursor < s.library.matches.len() {
+            s.fixes.request = "select"
+            return .Quit
+        }
+        if !s.library.typing && (code == 'n' || code == 'm') { return .None }
+        let action = media_key(mut s, code)
+        if !s.library.active { return .Quit }
+        return action
+    }
+    if code == terminal.KEY_ESCAPE || code == 'q' { return .Quit }
+    if kind == terminal.KEY_PRESS && code == 'y' && s.fixes.confirm {
+        s.fixes.request = "apply"
+        return .Quit
+    }
+    if kind == terminal.KEY_PRESS && code == 'e' && s.fixes.editable {
+        s.fixes.request = "edit"
+        return .Quit
+    }
+    if (code == 'k' || code == terminal.KEY_UP) && s.fixes.scroll > 0 { s.fixes.scroll -= 1 }
+    if (code == 'j' || code == terminal.KEY_DOWN) && s.fixes.scroll + 1 < s.fixes.lines.len() { s.fixes.scroll += 1 }
+    if code == 'g' { s.fixes.scroll = 0 }
+    if code == 'G' && !s.fixes.lines.is_empty() { s.fixes.scroll = s.fixes.lines.len() - 1 }
+    .Redraw
+}
+
+pub fn draw_fixes(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    let label = if s.operation == "fix-history" { "Repair history" } else if s.operation == "undo" { "Review undo" }
+        else if s.operation == "schedule" { "Review schedule" }
+        else if s.operation == "ignore" { "Ignore warning" } else { "Review fixes" }
+    line(mut v, " $label · ${s.fixes.scroll + 1}/${s.fixes.lines.len()}", p.accent, p.panel, true)
+    for i in s.fixes.scroll..std.num.min(s.fixes.lines.len(), s.fixes.scroll + rows - 5) {
+        let row = s.fixes.lines[i]
+        let color = if row.starts_with("+") { p.green } else if row.starts_with("-") { p.red }
+            else if row.starts_with("!") { p.yellow } else { p.text }
+        line(mut v, " ${printable(row)}", color, p.base, false)
+    }
+}
+
+priv fn edit_proposal(site: Site, mut item: Repair) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let temp = std.r#test.TempDir.with_prefix("skjald-review")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = temp.join("suggestion.md")?
+    exclusive_write(path, item.after)?
+    if !open_editor(site, path) { return "Editor failed. Original unchanged." }
+    item.after = repair_read(path) ?? return "Cannot read edited suggestion."
+    item.reason = validate_repair(item)
+    ""
+}
+
+pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, terminal.TermWakeSys,
+    std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys
+} {
+    let target = ""
+    let image = ""
+    let action = s.operation.clone()
+    if action == "fix" || action == "ignore" {
+        let post = s.posts[s.visible[s.cursor]]
+        target = post.path.clone()
+        if action == "fix" && post.issue == "Missing image" {
+            let photos = media_library(site) ?? return "Cannot open media library."
+            let wanted = ""
+            std.enc.push_percent_decode(mut wanted, post.missing) ?? return "Invalid image reference."
+            photos.sort_by_key { photo =>
+                let leaf = std.path.file_name(photo.path) ?? ""
+                if fold(leaf) == fold(wanted) { "0${photo.path}" } else { "1${photo.path}" }
+            }
+            s.library = Library { active: true, photos: move photos }
+            search_media(mut s.library)
+            s.fixes = FixView { active: true }
+            if run_screen(mut s) != 0 || s.fixes.request != "select" { return "Cancelled." }
+            image = s.library.photos[s.library.matches[s.library.cursor]].path.clone()
+            s.library = Library {}
+        }
+    }
+    let plan = if action == "fix-history" { Repairs { rows: repair_history_rows(home, site) } }
+        else if action == "schedule" { schedule_plan(site, s.posts[s.visible[s.cursor]], s.cal.mode, s.cal.input) }
+        else { plan_repairs(home, site, s.posts, target, if action == "fix-all" { "fix" } else { action.clone() }, image) }
+    if !plan.error.is_empty() { return plan.error.clone() }
+    let editable = action == "fix" && plan.items.len() == 1 && plan.items[0].reason.is_empty() && image.is_empty()
+    loop {
+        s.fixes = FixView { active: true, confirm: !plan.token.is_empty(), editable }
+        for row in plan.rows {
+            let start: u64 = 0
+            let mark = if row.starts_with("+ ") { "+ " } else if row.starts_with("- ") { "- " } else { "  " }
+            while row.len() - start > 40 {
+                let end = row.floor_char_boundary(start + 40)
+                if start == 0 { s.fixes.lines.push(row[start..end].clone()) }
+                else { s.fixes.lines.push("$mark${row[start..end]}") }
+                start = end
+            }
+            if start == 0 { s.fixes.lines.push(row.clone()) }
+            else { s.fixes.lines.push("$mark${row[start..]}") }
+        }
+        if run_screen(mut s) != 0 { return "Terminal unavailable." }
+        if s.fixes.request == "edit" {
+            let err = edit_proposal(site, mut plan.items[0]) ?? return "Cannot edit temporary suggestion."
+            if !err.is_empty() { return err }
+            repair_diff(mut plan)
+            continue
+        }
+        if s.fixes.request != "apply" { return "" }
+        let err = apply_repairs(home, site, plan) ?? return "Repair stopped. Check history and backups."
+        if !err.is_empty() { return err }
+        if action == "schedule" { return "Schedule saved · rebuild and deploy manually when due" }
+        return "Completed · L repair history"
+    }
+}

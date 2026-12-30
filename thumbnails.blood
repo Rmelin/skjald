@@ -1,0 +1,146 @@
+namespace skjald
+
+pub struct Thumbnail {
+    path: str = "",
+    width: u64 = 0,
+    height: u64 = 0,
+    offset: u64 = 0,
+    pixels: Vec<u8> = [],
+    png: str = "",
+}
+
+// ImageMagick produces a bounded, binary P6 raster. Never forward escape sequences.
+pub fn parse_thumbnail(path: str, move bytes: Vec<u8>) -> Thumbnail {
+    let bad = Thumbnail { path: path.clone() }
+    let end: u64 = 0
+    let lines: u64 = 0
+    while end < std.num.min(bytes.len(), 64) && lines < 3 {
+        if bytes[end] == 10 { lines += 1 }
+        end += 1
+    }
+    if lines != 3 { return bad }
+    let header = std.text.from_utf8_lossy(bytes[0..end]).split("\n")
+    if header[0] != "P6" || header[2] != "255" { return bad }
+    let size = header[1].split(" ")
+    if size.len() != 2 { return bad }
+    let w = std.num.parse_u64(size[0]) ?? return bad
+    let h = std.num.parse_u64(size[1]) ?? return bad
+    if w == 0 || w > 160 || h == 0 || h > 128 || bytes.len() != end + w * h * 3 { return bad }
+    Thumbnail { path: path.clone(), width: w, height: h, offset: end, pixels: move bytes }
+}
+
+priv fn thumbnail(path: str, temp_root: str, kitty: bool) -> Thumbnail
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let ext = image_type(path)
+    if ext.is_empty() { return Thumbnail { path: path.clone() } }
+    let temp = std.r#test.TempDir.new_in(temp_root, "skjald-thumb")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 67108864)?
+    exclusive_write(temp.join("input")?, bytes.view_of())?
+    let size = if kitty { "1440x1100>" } else { "160x128>" }
+    let format = if kitty { "png24:preview.png" } else { "ppm:preview.ppm" }
+    let cmd = std.sys.argv_command(["magick", "-limit", "memory", "128MiB", "-limit", "disk", "256MiB",
+        "$ext:input[0]", "-auto-orient", "-thumbnail", size, "-colorspace", "sRGB",
+        "-background", "#20212b", "-alpha", "remove", "-strip", "-depth", "8", format])
+    cmd.cwd = temp.path().clone()
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 4000000000
+    let output = std.sys.Process.run_status(cmd)?
+    if output.timed_out || output.status != (std.sys.Exit.Code { code: 0 }) {
+        return Thumbnail { path: path.clone() }
+    }
+    if kitty {
+        let png = std.sys.Fs.read_regular_bounded_nofollow(temp.join("preview.png")?, 5242880)?
+        return kitty_thumbnail(path, png.view_of())
+    }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(temp.join("preview.ppm")?, 65536)?
+    parse_thumbnail(path, std.bytes.Bytes.into_vec(move data))
+}
+
+pub fn thumbnail_worker(requests: std.sync.Channel<str>, results: std.sync.Channel<Thumbnail>,
+    inbox: std.sync.Channel<u8>, waker: terminal.Waker, temp_root: str, kitty: bool)
+    needs { std.sys.Fs, std.sys.Process, terminal.TermWakeSys } {
+    let cache: Vec<Thumbnail> = []
+    let slot: u64 = 0
+    let limit: u64 = if kitty { 4 } else { 12 }
+    loop {
+        let path = requests.recv() ?? return
+        // Coalesce rapid navigation before starting a decoder.
+        loop {
+            let .Ok(next) = requests.recv_timeout(45000000) else { break }
+            path = move next
+        }
+        if requests.is_closed() { return }
+        let item = Thumbnail {}
+        for saved in cache {
+            if saved.path == path { item = saved.clone()
+                break
+            }
+        }
+        if item.path.is_empty() {
+            item = thumbnail(path, temp_root, kitty) ?? Thumbnail { path: path.clone() }
+            if cache.len() < limit { cache.push(item.clone()) }
+            else {
+                cache[slot] = item.clone()
+                slot = (slot + 1) % limit
+            }
+        }
+        let _ = results.try_send(move item)
+        let _ = inbox.try_send(1)
+        let _ = waker.wake()
+    }
+}
+
+pub fn receive_thumbnail(mut s: Screen, results: std.sync.Channel<Thumbnail>) -> tui.Action {
+    loop {
+        let .Ok(item) = results.try_recv() else { break }
+        if item.path == s.requested { s.thumb = move item }
+    }
+    .Redraw
+}
+
+priv fn pixel(image: Thumbnail, x: u64, y: u64) -> ui.tokens.PackedColor {
+    let i = image.offset + (y * image.width + x) * 3
+    ui.tokens.PackedColor.rgb(image.pixels[i], image.pixels[i + 1], image.pixels[i + 2])
+}
+
+priv fn shade(image: Thumbnail, x: u64, y: u64) -> str {
+    let i = image.offset + (y * image.width + x) * 3
+    let luma = (image.pixels[i].to_u64() * 3 + image.pixels[i + 1].to_u64() * 6 + image.pixels[i + 2].to_u64()) / 10
+    let ramp = [" ", ".", ":", "-", "=", "+", "*", "#", "%", "@"]
+    ramp[luma * 10 / 256].clone()
+}
+
+pub fn draw_thumbnail(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows: u64) {
+    let img = s.thumb
+    if img.path != s.requested || img.path.is_empty() {
+        line(mut v, " Loading image…", p.muted, p.base, false)
+        return
+    }
+    if img.width == 0 {
+        line(mut v, " Preview unavailable · check magick", p.muted, p.base, false)
+        return
+    }
+    if !img.png.is_empty() {
+        let height: tui.Sizing = if s.library.active { .Fill } else { .Fixed { cells: rows.to_u16() } }
+        v.canvas("kitty-preview", .{ height, tag: 1 })
+        return
+    }
+    let w = std.num.max(1u64, std.num.min(cols, rows * 2 * img.width / img.height))
+    let h = std.num.max(1u64, std.num.min(rows, (w * img.height + img.width) / (2 * img.width)))
+    let pad = (cols - w) / 2
+    let spaces = ""
+    for _ in 0..pad { spaces.push(" ") }
+    for y in 0..h {
+        v.rich(.{ width: .Fill, height: .Fixed { cells: 1 } }) { mut v =>
+            if !spaces.is_empty() { v.span(spaces) }
+            let top = 2 * y * img.height / (2 * h)
+            let bottom = (2 * y + 1) * img.height / (2 * h)
+            for x in 0..w {
+                let col = x * img.width / w
+                if s.monochrome { v.span(shade(img, col, top)) }
+                else { v.span("▀", .{ foreground: pixel(img, col, top), background: pixel(img, col, bottom) }) }
+            }
+        }
+    }
+}

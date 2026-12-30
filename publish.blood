@@ -1,0 +1,241 @@
+namespace skjald
+
+pub struct GitState {
+    branch: str = "",
+    head: str = "",
+    changes: str = "",
+    content: str = "",
+    error: str = "",
+}
+
+// Git porcelain alone cannot tell whether an already modified file was edited again.
+priv fn content_snapshot(dir: str, mut files: Map<str, std.sys.Stat>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind == .Dir { content_snapshot(path, mut files)? }
+        else { let _ = files.insert(path.clone(), std.sys.Fs.lstat(path)?) }
+    }
+}
+
+pub fn git_state(site: Site, committing: bool) -> GitState needs { std.sys.Fs, std.sys.Process } {
+    let cfg = site.publishing
+    let repo = std.path.join(site.root, ".git")
+    if !(std.sys.Fs.exists(repo) ?? false) {
+        if cfg.branch.is_empty() && !cfg.commit && !cfg.push { return GitState {} }
+        return GitState { error: "The site root is not a Git repository." }
+    }
+    let branch = invoke(site, ["git", "branch", "--show-current"])
+    if !branch.error.is_empty() { return GitState { error: branch.error.clone() } }
+    let name = branch.output.trim()
+    if name.is_empty() || (!cfg.branch.is_empty() && name != cfg.branch) {
+        return GitState { error: "Wrong or detached branch: $name. Required: ${cfg.branch}." }
+    }
+    let head = invoke(site, ["git", "rev-parse", "--verify", "HEAD"])
+    if !head.error.is_empty() { return GitState { error: "Create an initial commit before publishing." } }
+    let changes = invoke(site, ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"])
+    if !changes.error.is_empty() { return GitState { error: changes.error.clone() } }
+    let conflicts = invoke(site, ["git", "ls-files", "-u"])
+    if !conflicts.error.is_empty() || !conflicts.output.is_empty() { return GitState { error: "Cannot publish with unresolved Git conflicts." } }
+    let content = ""
+    if committing {
+        let files = invoke(site, ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", "content/"])
+        if !files.error.is_empty() { return GitState { error: files.error.clone() } }
+        for line in files.output.lines() {
+            if !line.is_empty() && !line.starts_with(" ") && !line.starts_with("??") {
+                return GitState { error: "Content is already staged. Commit or unstage it before automatic commit." }
+            }
+        }
+        content = files.output.clone()
+    }
+    GitState { branch: move name, head: head.output.trim(), changes: changes.output.clone(), content: move content }
+}
+
+pub fn approve(action: str, site: Site) -> bool needs { std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return false }
+    let phrase = "$action ${site.name}"
+    std.sys.Stdio.write_out("\nType '${printable(phrase)}' to continue, or press Enter to cancel: ") ?? return false
+    let input = std.bytes.Bytes.new()
+    let size = std.sys.Stdio.read_in_max(mut input, 512) ?? return false
+    if size == 0 { return false }
+    let answer = input.to_str() ?? return false
+    answer == "$phrase\n" || answer == "$phrase\r\n"
+}
+
+priv fn report(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for line in text.lines() { std.sys.Stdio.write_out("${printable(line)}\n")? }
+}
+
+priv fn validate_posts(home: str, site: Site) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Ok(posts) = try collect(site, "", false) else { return "Cannot read configured content directories." }
+    inspect_posts(home, site, mut posts)
+    let totals = summary(posts)
+    report("${posts.len()} posts · ${totals.drafts} drafts · ${totals.issues} warnings")?
+    for post in posts {
+        if post.issue.is_empty() { continue }
+        report("! ${post.issue}: ${post.path}")?
+        if severity(post.issue) == "Error" {
+            return "Fix invalid or unreadable content first."
+        }
+    }
+    ""
+}
+
+priv fn git_publish(site: Site, before: GitState, mut run: Run) -> str needs { std.sys.Process } {
+    if site.publishing.commit && !before.content.is_empty() {
+        run.stage = "stage content"
+        let add = invoke(site, ["git", "add", "-A", "--", "content/"])
+        if !add.error.is_empty() { return add.error.clone() }
+        run.stage = "commit"
+        let commit = invoke(site, ["git", "commit", "--only", "-m", "Content ${run.started}", "--", "content/"])
+        if !commit.error.is_empty() { return commit.error.clone() }
+        let head = invoke(site, ["git", "rev-parse", "HEAD"])
+        if !head.error.is_empty() { return head.error.clone() }
+        run.revision = head.output.trim()
+    }
+    if site.publishing.push {
+        run.stage = "push"
+        let push = invoke(site, ["git", "push", "--", site.publishing.remote.clone(), "${run.revision}:refs/heads/${before.branch}"])
+        if !push.error.is_empty() { return push.error.clone() }
+    }
+    ""
+}
+
+priv fn publish_flow(home: str, site: Site, dest: str, mut run: Run) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let cfg = site.publishing
+    let build_only = run.action == "build"
+    let publish = run.action == "publish"
+    let transfer = cfg.method != "none"
+    report("${run.action} · ${site.name} · ${site.root}")?
+    let invalid = validate_posts(home, site)?
+    if !invalid.is_empty() { return invalid }
+    let before = GitState {}
+    let files: Map<str, std.sys.Stat> = Map.new()
+    let content = std.path.join(site.root, "content")
+    if !build_only {
+        if !transfer && !(publish && (cfg.commit || cfg.push)) { return "No deployment method or Git action configured." }
+        let target = target_error(site)
+        if !target.is_empty() { return target }
+        if publish && (cfg.commit || cfg.push) && cfg.branch.is_empty() { return "Set publishing.branch for Git writes." }
+        if publish && cfg.push && (cfg.remote.is_empty() || cfg.remote.starts_with("-") || cfg.remote.contains(":") || cfg.remote.contains("/")) {
+            return "Use a named Git remote."
+        }
+        run.stage = "Git check"
+        before = git_state(site, publish && cfg.commit)
+        if !before.error.is_empty() { return before.error.clone() }
+        if !run.dry && std.sys.Fs.exists(content)? { content_snapshot(content, mut files)? }
+        run.revision = before.head.clone()
+        if !before.branch.is_empty() {
+            report("Branch: ${before.branch} · ${before.head}")?
+            if before.changes.is_empty() { report("Working tree clean.")? }
+            else { report("Working tree changes:\n${before.changes}")? }
+        }
+        if publish && cfg.commit && !before.content.is_empty() { report("Commit all changes under content/ (including draft files).")? }
+        if publish && cfg.push { report("Push to ${cfg.remote} ${cfg.branch}.")? }
+        if transfer {
+            if cfg.method == "script" { report("Run script: ${cfg.script[0]}")? }
+            else { report("Target: ${cfg.target} · ${cfg.method}")? }
+            if cfg.delete { report("WARNING: rsync --delete will remove destination files absent from this build.")? }
+        }
+    }
+    run.stage = "Hugo build"
+    report("Building with Hugo · drafts, future and expired posts excluded…")?
+    let built = invoke(site, build_args(cfg, dest))
+    if !built.error.is_empty() { return built.error.clone() }
+    run.stage = "output check"
+    let issue = verify_output(site, dest)
+    if !issue.is_empty() { return issue }
+    report("Build verified · ${cfg.required.len()} required files.")?
+    if build_only {
+        run.detail = dest.clone()
+        run.status = "success"
+        return ""
+    }
+    if transfer && cfg.method != "script" {
+        run.stage = "rsync preview"
+        report("Checking destination with rsync --dry-run…")?
+        let plan = invoke(site, transfer_args(cfg, dest, true))
+        if !plan.error.is_empty() { return plan.error.clone() }
+        if plan.output.is_empty() { report("Destination is up to date.")? }
+        else { report(plan.output)? }
+    }
+    if run.dry {
+        run.status = "dry-run"
+        run.detail = "No commit, push, script or upload."
+        return ""
+    }
+    run.stage = "approval"
+    if !approve(run.action, site) {
+        run.status = "cancelled"
+        run.detail = "No approval received."
+        return ""
+    }
+    run.stage = "recheck"
+    let after = git_state(site, publish && cfg.commit)
+    if !after.error.is_empty() { return after.error.clone() }
+    if before.head != after.head || before.changes != after.changes || before.branch != after.branch {
+        return "Git state changed since the build. Review again."
+    }
+    let current: Map<str, std.sys.Stat> = Map.new()
+    if std.sys.Fs.exists(content)? { content_snapshot(content, mut current)? }
+    if files != current { return "Content changed since the build. Review again." }
+    if !transfer && !cfg.push && before.content.is_empty() {
+        run.status = "unchanged"
+        run.detail = "No content changes to commit."
+        return ""
+    }
+    if publish {
+        let err = git_publish(site, before, mut run)
+        if !err.is_empty() { return err }
+    }
+    if transfer {
+        run.stage = cfg.method.clone()
+        report("Deploying verified build…")?
+        let result = invoke(site, transfer_args(cfg, dest, false))
+        if !result.error.is_empty() { return result.error.clone() }
+        run.detail = if cfg.method == "script" { cfg.script[0].clone() } else { cfg.target.clone() }
+    } else {
+        run.detail = "Git only"
+    }
+    run.status = "success"
+    ""
+}
+
+pub fn release(site: Site, home: str, action: str, dry: bool) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(lock) = std.sys.Fs.try_lock_path(std.path.join(home, "publish.lock"))? else {
+        return problem("Another build or deployment is running.")
+    }
+    defer std.sys.Fs.Lock.release(move lock)
+    let .Some(records) = history(home) else { return problem("Cannot read history.json. Aborting.") }
+    let run = Run {
+        site: site.name.clone(), root: site.root.clone(), action: action.clone(), dry,
+        started: std.time.format_rfc3339(std.sys.Clock.wall()),
+    }
+    let base = if action == "build" { std.path.join(home, "builds") } else { std.sys.temp_dir() }
+    std.sys.Fs.make_dir_all(base)?
+    let temp = std.r#test.TempDir.new_in(base, "skjald")?
+    let dest = temp.join("site") ?? {
+        std.r#test.TempDir.close_quiet(move temp)
+        return problem("Cannot create build directory.")
+    }
+    let error = try {
+        std.sys.Fs.create_dir(dest)?
+        save_run(home, records, run)?
+        publish_flow(home, site, dest, mut run)?
+    } catch {
+        std.sys.IoError { .. } => "I/O error during ${run.stage}. Check paths and permissions.",
+    }
+    if !error.is_empty() {
+        run.status = "failed"
+        run.detail = error.clone()
+    }
+    if action == "build" && run.status == "success" {
+        let _ = std.r#test.TempDir.keep(move temp)
+    } else { std.r#test.TempDir.close_quiet(move temp) }
+    save_run(home, records, run) ?? return problem("Result: ${run.status}. Could not finalize history.json. Verify before retrying.")
+    if run.status == "failed" { return problem("${run.stage}: ${printable(run.detail)}") }
+    report("${run.status}: ${run.detail}")?
+    if run.status == "cancelled" { 2 } else { 0 }
+}

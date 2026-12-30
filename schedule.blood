@@ -1,0 +1,141 @@
+namespace skjald
+
+// Rewrite only unambiguous scalar fields in a YAML mapping. Preserve the body and comments.
+priv fn timed_header(raw: str, mode: str, value: str) -> Option<str> {
+    let nl = if raw.starts_with("---\r\n") { "\r\n" } else { "\n" }
+    if !raw.starts_with("---$nl") { return .None }
+    let tail = raw[3 + nl.len()..].clone()
+    let cut = tail.find("${nl}---") ?? return .None
+    let rest = tail[cut + nl.len()..].clone()
+    if rest != "---" && !rest.starts_with("---$nl") { return .None }
+    let header = tail[0..cut].clone()
+    let doc = yaml.Doc.parse(header) ?? return .None
+    let .Some(root) = doc.doc_root(0) else { return .None }
+    if doc.kind(root) != .Map || header.trim().starts_with("{") || header.contains("<<:") { return .None }
+    let change = mode == "set" || mode == "cancel"
+    let key = if change { "publishDate" } else { "expiryDate" }
+    let lower = fold(key)
+    let draft = if mode == "cancel" { "true" } else { "false" }
+    let out = "---$nl"
+    let seen: Set<str> = Set.new()
+    for line in header.split(nl) {
+        let name = line.split(":")[0].trim()
+        let id = fold(name.replace("\"", "").replace("'", ""))
+        if id == "published" || id == "unpublishdate" { return .None }
+        if id == lower || (change && id == "draft") {
+            if !seen.insert(id.clone()) || !line.starts_with("$name:") || (name != id && name != key) { return .None }
+            let .Some(node) = doc.get(root, name) else { return .None }
+            let old = line[name.len() + 1..].trim()
+            if doc.kind(node) != .Scalar || old.contains("#") || old.contains("&") || old.contains("|") || old.contains(">") ||
+                old.contains("*") || old.contains("!") { return .None }
+            if id == "draft" { out.push("draft: $draft$nl") }
+            else if !value.is_empty() { out.push("$key: $value$nl") }
+        } else { out.push("$line$nl") }
+    }
+    if change && !seen.contains("draft") { out.push("draft: $draft$nl") }
+    if !seen.contains(lower) && !value.is_empty() { out.push("$key: $value$nl") }
+    out.push(rest)
+    .Some(move out)
+}
+
+pub fn timed_plan(post: Post, raw: str, zone: time.TimeZone, now: std.time.Timestamp, mode: str, input: str) -> Repairs {
+    let stamp = ""
+    let deadline: i64 = 0
+    if mode == "set" || mode == "expire" {
+        let .Some(at) = instant(zone, input) else {
+            return Repairs { error: "Invalid or ambiguous local time. Use RFC 3339 with an offset." }
+        }
+        if at.ns <= now.ns || at.ns % 1000000000 != 0 { return Repairs { error: "Choose a future time in whole seconds." } }
+        stamp = local_date(zone, at)
+        deadline = at.ns
+    } else if (mode != "cancel" && mode != "clear") || !input.is_empty() { return Repairs { error: "Unknown schedule action." } }
+    let current = Post { path: post.path.clone(), micro: post.micro }
+    metadata(raw, mut current)
+    if !current.issue.is_empty() || current.draft != post.draft || current.publish != post.publish ||
+        current.expires != post.expires || current.date != post.date || current.title != post.title {
+        return Repairs { error: "Check metadata or reload the post." }
+    }
+    let start = instant(zone, if current.publish.is_empty() { current.date.clone() } else { current.publish.clone() })
+    if mode == "set" || mode == "cancel" {
+        if !current.draft {
+            let .Some(previous) = start else { return Repairs { error: "Cannot verify previous publication time." } }
+            if previous.ns <= now.ns { return Repairs { error: "Already published. Only drafts or future posts can be rescheduled." } }
+            if deadline == 0 || previous.ns < deadline { deadline = previous.ns }
+        }
+        if mode == "set" && (post.issue == "Duplicate draft slug" || post.issue == "Duplicate slug") {
+            return Repairs { error: "Resolve duplicate slug first." }
+        }
+        if mode == "set" && !current.expires.is_empty() {
+            let .Some(stop) = instant(zone, current.expires) else { return Repairs { error: "Check expiry first." } }
+            let .Some(at) = instant(zone, stamp) else { return Repairs { error: "Invalid publication time." } }
+            if stop.ns <= at.ns { return Repairs { error: "Expiry must follow publication. Move or remove expiry first." } }
+        }
+    } else if mode == "expire" {
+        let .Some(at) = start else { return Repairs { error: "Check publication date first." } }
+        if deadline <= at.ns { return Repairs { error: "Expiry must follow publication." } }
+    }
+    let .Some(text) = timed_header(raw, mode, stamp) else { return Repairs { error: "Use the editor for complex or non-YAML headers." } }
+    if text == raw || text.len() > 8388608 { return Repairs { error: "No change or over 8 MiB." } }
+    let check = Post { path: post.path.clone(), micro: post.micro }
+    metadata(text, mut check)
+    let change = mode == "set" || mode == "cancel"
+    if !check.issue.is_empty() || check.title != current.title || check.date != current.date ||
+        check.draft != (if change { mode == "cancel" } else { current.draft }) ||
+        check.publish != (if change { stamp.clone() } else { current.publish.clone() }) ||
+        check.expires != (if change { current.expires.clone() } else { stamp.clone() }) {
+        return Repairs { error: "Could not verify schedule fields." }
+    }
+    let item = Repair { path: post.path.clone(), issue: mode.clone(), action: "schedule", before: raw.clone(), after: move text, deadline }
+    let plan = Repairs { items: [move item] }
+    repair_diff(mut plan)
+    plan
+}
+
+pub fn schedule_plan(site: Site, post: Post, mode: str, input: str) -> Repairs needs { std.sys.Fs, std.sys.Clock } {
+    let zone = time.load_system(site.timezone) ?? return Repairs { error: "Check site timezone." }
+    let raw = repair_read(post.path) ?? return Repairs { error: "Cannot safely read post." }
+    timed_plan(post, raw, zone, std.sys.Clock.wall(), mode, input)
+}
+
+pub fn schedule_command(home: str, site: Site, args: Args) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let mode = args.words.get_cloned(1) ?? ""
+    let listing = mode == "list"
+    let dated = mode == "set" || mode == "expire"
+    if args.words.len() != (if listing { 2u64 } else if dated { 4u64 } else { 3u64 }) ||
+        (!listing && !dated && mode != "cancel" && mode != "clear") || args.edit || args.drafts || args.micro ||
+        args.all || args.history || args.ignore || args.undo || args.reverse || args.link || args.image.is_some() ||
+        args.slug.is_some() || args.publish.is_some() || args.expires.is_some() || args.description.is_some() ||
+        args.tags.is_some() || args.categories.is_some() || (args.apply && (listing || args.dry_run)) ||
+        (!args.apply && args.approve.is_some()) { return problem(usage()) }
+    let posts = collect(site, "", false)?
+    inspect_posts(home, site, mut posts)
+    if listing {
+        let zone = time.load_system(site.timezone) ?? return problem("Check timezone.")
+        let cal = calendar(posts, zone, site.timezone, std.sys.Clock.wall())
+        std.sys.Stdio.write_out("${printable(cal.zone)} · ${cal.omitted} undated/invalid\n")?
+        for event in cal.entries {
+            let post = posts[event.index]
+            std.sys.Stdio.write_out("${event.day} ${event.clock}\t${event_status(event)}\t${post_label(post)}\t${printable(post.path)}\n")?
+        }
+        return 0
+    }
+    let selected = find_post(posts, args.words[2])
+    if !selected.error.is_empty() { return problem(selected.error) }
+    for post in posts {
+        if post.path != selected.path { continue }
+        let plan = schedule_plan(site, post, mode, args.words.get_cloned(3) ?? "")
+        if !plan.error.is_empty() { return problem(plan.error) }
+        for row in plan.rows { std.sys.Stdio.write_out("${printable(row)}\n")? }
+        if !args.apply {
+            std.sys.Stdio.write_out("Preview only. Repeat with --apply --approve ${plan.token}\n")?
+            return 0
+        }
+        if args.approve != .Some(plan.token.clone()) { return problem("Missing or stale approval.") }
+        let err = apply_repairs(home, site, plan)?
+        if !err.is_empty() { return problem(printable(err)) }
+        std.sys.Stdio.write_out("Schedule saved. Rebuild and deploy manually when due.\n")?
+        return 0
+    }
+    problem("Post not found.")
+}

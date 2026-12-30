@@ -1,0 +1,359 @@
+namespace skjald
+
+pub fn line(mut v: tui.View<u8>, text: str, fg: ui.tokens.PackedColor, bg: ui.tokens.PackedColor, bold: bool) {
+    v.text(text, .{ width: .Fill, height: .Fixed { cells: 1 }, foreground: fg, background: bg, bold })
+}
+
+pub fn choice(mut v: tui.View<u8>, text: str, active: bool, p: Palette) {
+    if active { line(mut v, " › $text", p.base, p.accent, true) }
+    else { line(mut v, "   $text", p.text, p.base, false) }
+}
+
+pub fn metric(mut v: tui.View<u8>, label: str, count: u64, color: ui.tokens.PackedColor, p: Palette) {
+    v.col(.{ width: .Fill, height: .Fixed { cells: 3 }, background: p.panel, padding: .{ left: 1 } }) { mut v =>
+        line(mut v, label, p.muted, p.panel, false)
+        line(mut v, "$count", color, p.panel, true)
+    }
+}
+
+pub fn draw_help(mut v: tui.View<u8>, p: Palette) {
+    line(mut v, " Keyboard shortcuts", p.accent, p.base, true)
+    for hint in [
+        " v / b        Preview / build", " d / p        Dry-run / publish", " H            Deployment history",
+        " n / m        New article / micropost", " e            Edit selected post",
+        " i / M        Sync notes / media library", " Space        Toggle preview pane",
+        " W            Warnings · f fix · F review all · u undo",
+        " C Calendar   h/l day · j/k week · [/] month · t today · Tab event",
+        " T Statistics [/] year · Tab upcoming · Enter calendar",
+        " D drafts     S schedule/move · U cancel to draft · X expiry · R remove expiry",
+        " j k / ↑ ↓    Move", " h l / ← →    Switch panels", " Enter        Select / details",
+        " /            Search this section", " Esc          Back / clear filter",
+        " s            Switch site", " r            Reload from disk", " ?            Toggle help", " q            Quit",
+    ] { line(mut v, hint, p.text, p.base, false) }
+}
+
+pub fn post_label(post: Post) -> str {
+    if post.title.trim().is_empty() { return printable(post.filename) }
+    printable(post.title)
+}
+
+pub fn draw_detail(s: Screen, post: Post, mut v: tui.View<u8>, p: Palette) {
+    let kind = if post.micro { "Micropost" } else { "Article" }
+    let draft = if post.draft { "Draft" } else { "Not marked as draft" }
+    line(mut v, " $kind  /  $draft", p.blue, p.base, true)
+    v.text(post_label(post), .{ width: .Fill, wrap: true, foreground: p.text, bold: true })
+    line(mut v, printable(post.date), p.muted, p.base, false)
+    if !post.publish.is_empty() { line(mut v, " Publish: ${printable(post.publish)}", p.blue, p.base, false) }
+    if !post.expires.is_empty() { line(mut v, " Expires: ${printable(post.expires)}", p.red, p.base, false) }
+    if !post.issue.is_empty() { line(mut v, post.issue, p.red, p.base, true) }
+    v.text(printable(post.path), .{ width: .Fill, wrap: true, foreground: p.muted })
+    line(mut v, " Excerpt   ${s.cursor + 1}/${s.visible.len()}", p.accent, p.panel, true)
+    v.text(printable(post.excerpt), .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
+}
+
+pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows: u64) {
+    if s.library.active {
+        draw_media(s.library, mut v, p, rows)
+        return
+    }
+    if s.fixes.active { draw_fixes(s, mut v, p, rows)
+        return
+    }
+    if !s.review.is_empty() {
+        line(mut v, " Review ${s.review} · ${printable(s.name)}", p.accent, p.base, true)
+        v.text(printable(s.destination), .{ foreground: p.blue, width: .Fill, wrap: true })
+        v.text("Build and check the destination. An rsync preview connects over SSH.", .{ foreground: p.text, width: .Fill, wrap: true })
+        if s.review == "publish" {
+            v.text("Git writes and deployment require separate typed approval after the preview.", .{ foreground: p.yellow, width: .Fill, wrap: true })
+        }
+        return
+    }
+    if s.importer.active {
+        draw_import(s.importer, mut v, p, rows)
+        return
+    }
+    if s.form.active {
+        draw_form(s.form, mut v, p, rows)
+        return
+    }
+    if s.help { draw_help(mut v, p)
+        return
+    }
+    if !s.cal.mode.is_empty() {
+        let post = s.posts[s.visible[s.cursor]]
+        line(mut v, " Schedule · ${s.cal.mode} · ${s.cal.zone}", p.accent, p.panel, true)
+        line(mut v, " ${post_label(post)}", p.text, p.base, true)
+        line(mut v, " Publish: ${printable(post.publish)}  Expiry: ${printable(post.expires)}", p.muted, p.base, false)
+        if s.cal.mode == "set" || s.cal.mode == "expire" {
+            line(mut v, " ${s.cal.input}▏", p.yellow, p.base, true)
+            line(mut v, " YYYY-MM-DD HH:MM or RFC 3339", p.muted, p.base, false)
+        }
+        if s.cal.mode == "set" { line(mut v, " Sets draft: false. Requires a future time.", p.yellow, p.base, true) }
+        if s.cal.mode == "cancel" { line(mut v, " Remove publishDate and return to draft.", p.yellow, p.base, true) }
+        if s.cal.mode == "clear" { line(mut v, " Remove expiryDate. May restore an expired post.", p.yellow, p.base, true) }
+        return
+    }
+    if s.detail && s.cursor < s.visible.len() {
+        draw_detail(s, s.posts[s.visible[s.cursor]], mut v, p)
+        return
+    }
+    if s.section == 8 { draw_calendar(s, mut v, p, cols, rows)
+        return
+    }
+    if s.section == 10 { draw_stats(s, mut v, p, rows)
+        return
+    }
+    if s.section == 9 { line(mut v, " Enter to open Media", p.accent, p.base, true)
+        return
+    }
+    let count = row_count(s)
+    let page = rows - 5
+    let title = s.labels[s.section].clone()
+    if s.typing || !s.query.is_empty() {
+        let caret = if s.typing { "▏" } else { "" }
+        let suffix = if count == 1 { "match" } else { "matches" }
+        line(mut v, " / ${s.query}$caret  ·  $count $suffix", p.yellow, p.panel, true)
+    } else {
+        line(mut v, " $title  ·  $count", p.accent, p.base, true)
+    }
+    if s.section == 6 {
+        choice(mut v, "Theme     ${s.theme}", s.focus && s.cursor == 0, p)
+        let status = if s.icons { "on" } else { "off" }
+        choice(mut v, "Icons     $status", s.focus && s.cursor == 1, p)
+        line(mut v, " Enter changes · saved on exit", p.muted, p.base, false)
+        return
+    }
+    if s.section == 7 {
+        if count == 0 { line(mut v, " No builds or deployments yet", p.muted, p.base, false)
+            return
+        }
+        if s.detail {
+            let run = s.records[s.cursor]
+            v.text(printable(run_label(run)), .{ width: .Fill, wrap: true, foreground: p.blue, bold: true })
+            v.text(printable(run.revision), .{ width: .Fill, wrap: true, foreground: p.muted })
+            v.text(printable(run.detail), .{ width: .Fill, wrap: true, foreground: p.text })
+            return
+        }
+        let start = (s.cursor / page) * page
+        for i in start..std.num.min(count, start + page) {
+            let run = s.records[i]
+            let label = printable(run_label(run))
+            let fg = if run.status == "success" { p.green } else if run.status == "failed" { p.red } else { p.yellow }
+            if s.focus && i == s.cursor { choice(mut v, label, true, p) }
+            else { line(mut v, "   $label", fg, p.base, false) }
+        }
+        return
+    }
+    if s.section == 0 && !s.typing && s.query.is_empty() {
+        let t = s.totals
+        if cols >= 76 && rows >= 14 {
+            v.row(.{ width: .Fill, height: .Fixed { cells: 3 }, gap: 1 }) { mut v =>
+                metric(mut v, "Articles", t.articles, p.blue, p)
+                metric(mut v, "Microposts", t.micro, p.green, p)
+                metric(mut v, "Drafts", t.drafts, p.yellow, p)
+                metric(mut v, "Warnings", t.issues, p.red, p)
+            }
+            page -= 3
+        } else {
+            line(mut v, " ${t.articles} posts · ${t.micro} micro · ${t.drafts} drafts · ${t.issues} !", p.blue, p.panel, true)
+            page -= 1
+        }
+        if rows >= 16 {
+            let last = "No successful deployment"
+            for run in s.records {
+                if run.status == "success" && !run.dry && (run.stage == "rsync" || run.stage == "local" || run.stage == "script") {
+                    last = "${run.started} · ${run.stage}"
+                    break
+                }
+            }
+            line(mut v, " Last deploy: ${printable(last)}", p.muted, p.base, false)
+            page -= 1
+        }
+        if rows >= 18 && !s.cal.next.is_empty() {
+            line(mut v, " Upcoming: ${s.cal.next}", p.blue, p.base, true)
+            page -= 1
+        }
+        line(mut v, " Latest by date", p.muted, p.base, true)
+        page -= 1
+    }
+    if count == 0 { line(mut v, if s.section == 4 { " No matching warnings" } else { " No matching posts" }, p.muted, p.base, false)
+        return
+    }
+    let start = (s.cursor / page) * page
+    for i in start..std.num.min(count, start + page) {
+        let selected = (s.focus || (s.previews && s.section <= 4 && cols >= 60 && rows >= 13)) && s.cursor == i
+        if s.section == 5 {
+            let mark = if s.sites[i] == s.name { " *" } else { "" }
+            choice(mut v, "${printable(s.sites[i])}$mark", selected, p)
+        } else {
+            let post = s.posts[s.visible[i]]
+            let label = post_label(post)
+            if s.section == 4 {
+                let level = severity(post.issue)
+                let color = if level == "Info" { p.blue } else if level == "Warning" { p.yellow } else { p.red }
+                let text = "${post.issue} · $label"
+                if selected { choice(mut v, text, true, p) }
+                else { line(mut v, "   $text", color, p.base, false) }
+                continue
+            }
+            let tag = if !post.issue.is_empty() { "!" } else if post.draft { "D" } else if post.micro { "µ" } else { " " }
+            let day = printable(post.date).split("T").get_cloned(0) ?? ""
+            let date = if cols >= 66 && !day.is_empty() { "$day  " } else { "" }
+            let fg = if !post.issue.is_empty() { p.red } else if post.draft { p.yellow } else { p.text }
+            if selected { line(mut v, " › $tag $date$label", p.base, p.accent, true) }
+            else { line(mut v, "   $tag $date$label", fg, p.base, false) }
+        }
+    }
+}
+
+pub fn preview_width(s: Screen, cols: u64, rows: u64) -> u64 {
+    if cols < 32 || rows < 8 { return 0 }
+    if s.fixes.active && !s.library.active { return 0 }
+    if s.library.active && s.library.expanded { return cols }
+    if !s.previews || cols < 72 || rows < 13 { return 0 }
+    if !s.library.active && (s.section > 4 || s.form.active || s.help || s.detail ||
+        s.importer.active || !s.review.is_empty() || (!s.focus && cols < 100)) { return 0 }
+    if cols >= 100 { return (cols - 20) / 2 }
+    cols / 2
+}
+
+pub fn preview_path(s: Screen, cols: u64, rows: u64) -> str {
+    if preview_width(s, cols, rows) == 0 { return "" }
+    if s.library.active {
+        let lib = s.library
+        if lib.cursor >= lib.matches.len() { return "" }
+        return lib.photos[lib.matches[lib.cursor]].path.clone()
+    }
+    if s.cursor >= s.visible.len() || rows < 19 { return "" }
+    if s.section == 4 { return "" }
+    s.posts[s.visible[s.cursor]].cover.clone()
+}
+
+priv fn preview_pane(s: Screen, mut v: tui.View<u8>, p: Palette, width: u64, rows: u64) {
+    let cols = std.num.min(width - 4, 160u64)
+    if s.library.active {
+        let lib = s.library
+        if lib.cursor >= lib.matches.len() { line(mut v, " No image selected", p.muted, p.base, false)
+            return
+        }
+        let photo = lib.photos[lib.matches[lib.cursor]]
+        let name = std.path.file_name(photo.path) ?? photo.path.clone()
+        line(mut v, " ${printable(name)}", p.accent, p.panel, true)
+        let renderer = if s.thumb.path == photo.path && !s.thumb.png.is_empty() { "  ·  Kitty" } else { "" }
+        line(mut v, " ${photo.origin}  ·  ${(photo.size + 1023) / 1024} KiB  ·  ${lib.cursor + 1}/${lib.matches.len()}$renderer", p.muted, p.base, false)
+        draw_thumbnail(s, mut v, p, cols, std.num.min(rows - 6, 64u64))
+        return
+    }
+    if s.cursor >= s.visible.len() { line(mut v, " No post selected", p.muted, p.base, false)
+        return
+    }
+    let post = s.posts[s.visible[s.cursor]]
+    if s.section == 4 {
+        let level = severity(post.issue)
+        let color = if level == "Info" { p.blue } else if level == "Warning" { p.yellow } else { p.red }
+        line(mut v, " $level · ${post.issue}", color, p.panel, true)
+        v.text(post_label(post), .{ width: .Fill, wrap: true, foreground: p.text, bold: true })
+        v.text(printable(post.path), .{ width: .Fill, wrap: true, foreground: p.muted })
+        line(mut v, " Suggested fix", p.accent, p.base, true)
+        v.text(printable(suggestion(post)), .{ width: .Fill, wrap: true, foreground: p.text })
+        return
+    }
+    let kind = if post.micro { "Micropost" } else { "Article" }
+    let flag = if post.draft { "  ·  Draft" } else { "" }
+    let day = printable(post.date).split("T").get_cloned(0) ?? ""
+    line(mut v, " $kind$flag  $day", p.blue, p.panel, true)
+    v.text(post_label(post), .{ width: .Fill, wrap: true, foreground: p.text, bold: true })
+    if !post.issue.is_empty() { line(mut v, post.issue, p.red, p.base, true) }
+    if !post.cover.is_empty() && rows >= 19 {
+        draw_thumbnail(s, mut v, p, cols, std.num.min(rows / 3, 18u64))
+    }
+    line(mut v, " Excerpt", p.accent, p.base, true)
+    let body = excerpt_text(post)
+    v.text(body, .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
+}
+
+pub fn excerpt_text(post: Post) -> str {
+    let body = printable(post.excerpt).trim()
+    if body.is_empty() { return "No text to preview." }
+    if post.cover.is_empty() { return body }
+    let at = body.find("![") ?? return body
+    let rest = body[at..].clone()
+    let link = rest.find("](") ?? return body
+    let target = rest[link + 2..].clone()
+    let end = target.find(")") ?? return body
+    let leaf = std.path.file_name(post.cover) ?? return body
+    if target[0..end].clone().split(" \"")[0] != leaf { return body }
+    "${body[0..at]}${target[end + 1..]}".trim()
+}
+
+pub fn draw(s: Screen, mut v: tui.View<u8>) {
+    let cols = v.width().to_u64()
+    let rows = v.height().to_u64()
+    let p = palette(s.theme)
+    if cols < 32 || rows < 8 {
+        line(mut v, "skjald · resize to 32×8 · q quit", p.yellow, p.base, true)
+        return
+    }
+    let pane = preview_width(s, cols, rows)
+    let wide = cols >= 66 && rows >= 13 && (pane == 0 || (cols >= 100 && pane < cols))
+    let git = if cols >= 55 { "   ${printable(s.branch)} · ${s.git}" } else { "" }
+    v.col(.{ width: .Fill, height: .Fill, background: p.base }) { mut v =>
+        v.row(.{ width: .Fill, height: .Fixed { cells: 1 }, background: p.panel }) { mut v =>
+            v.text("  skjald  ", .{ foreground: p.base, background: p.accent, bold: true })
+            line(mut v, "  ${printable(s.name)}$git", p.text, p.panel, true)
+        }
+        v.row(.{ width: .Fill, height: .Fill }) { mut v =>
+            if wide {
+                v.col(.{ width: .Fixed { cells: 20 }, height: .Fill, border: .Rounded, border_color: if s.focus { p.edge } else { p.accent } }) { mut v =>
+                    let glyphs = ["", "", "", "", "", "", "", "", "", "", ""]
+                    for i in 0..s.labels.len() {
+                        let icon = if s.icons { "${glyphs[i]} " } else { "" }
+                        choice(mut v, "$icon${s.labels[i]}", i == s.section, p)
+                    }
+                    v.spacer(.Fill, .Fill)
+                    line(mut v, "  v$VERSION", p.muted, p.base, false)
+                }
+            }
+            if pane < cols {
+                v.col(.{ width: .Fill, height: .Fill, clip: true, border: .Rounded, border_color: if s.focus || s.library.active { p.accent } else { p.edge } }) { mut v =>
+                    draw_content(s, mut v, p, cols - pane, rows)
+                }
+            }
+            if pane > 0 {
+                v.col(.{ width: .Fixed { cells: pane.to_u16() }, height: .Fill, clip: true, border: .Rounded, border_color: p.edge, padding: .{ left: 1, right: 1 } }) { mut v =>
+                    preview_pane(s, mut v, p, pane, rows)
+                }
+            }
+        }
+        let hints = if !s.review.is_empty() { " Enter check plan   Esc cancel" }
+            else if !s.importer.message.is_empty() { printable(s.importer.message) }
+            else if s.library.typing { " Enter finish search   Esc stop" }
+            else if s.fixes.active && s.library.active { " Enter choose replacement   / search   Esc cancel" }
+            else if s.fixes.active && s.fixes.editable && s.fixes.confirm { " y apply   e edit suggestion   j/k scroll   Esc cancel" }
+            else if s.fixes.active && s.fixes.confirm { " y confirm   j/k scroll   Esc cancel" }
+            else if s.fixes.active && s.fixes.editable { " e edit suggestion   j/k scroll   Esc cancel" }
+            else if s.fixes.active { " j/k scroll   Esc back" }
+            else if s.library.active { " Enter zoom  Space preview  j/k move  / search  n article  m micro  Esc back" }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked && s.importer.replacing { " Read only   r reverse   l keep both   Esc back   j/k scroll" }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked { " Read only   Esc back   j/k scroll   g/G top/end" }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.link { " Y keep both   l return   Esc back   j/k scroll" }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.replacing { " Y replace   r reverse   l keep both   Esc back   j/k scroll" }
+            else if s.importer.active && !s.importer.preview.is_empty() { " y import draft   Esc back   j/k scroll" }
+            else if s.importer.active { " Enter preview   Esc back   j/k move" }
+            else if !s.notice.is_empty() { printable(s.notice) }
+            else if s.form.review { " Enter save   e save & edit   Esc back" }
+            else if s.form.active { " Tab next   Enter review   Esc cancel" }
+            else if s.typing { " Enter apply   Esc cancel" }
+            else if s.help { " ? / Esc close help   q quit" }
+            else if !s.cal.mode.is_empty() { " Enter review  Tab clear field  Esc cancel" }
+            else if s.section == 10 && s.focus { " [/] year  j/k move  Tab upcoming  Enter calendar  t today  r refresh" }
+            else if s.section == 8 && s.focus { " h/j/k/l move  [/] month  t today  Tab event  D drafts  S schedule  X expiry  U cancel  ?" }
+            else if s.section == 3 && s.focus { " S schedule   X expiry   U cancel   R clear expiry   C calendar" }
+            else if s.section == 4 { " f fix  F all  e edit  i ignore  u undo  L history  W focus" }
+            else if !wide && !s.focus { " j/k section   l open   ? help   q quit" }
+            else if cols < 66 { " h back  / find  ? help  q quit" }
+            else if s.section == 7 { " v preview  b build  d dry-run  p publish  Enter details  ? help" }
+            else { " C calendar  T stats  W warnings  Space preview  n new  m micro  e edit  i sync  M media  / find  ?" }
+        line(mut v, hints, p.muted, p.panel, false)
+    }
+}

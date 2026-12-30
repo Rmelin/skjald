@@ -1,0 +1,113 @@
+namespace skjald
+
+@derive(std.Eq)
+pub struct Asset {
+    source: str,
+    filename: str,
+    convert: bool,
+    snapshot: std.sys.Stat,
+}
+
+@derive(std.Eq)
+pub struct Bundle {
+    path: str = "",
+    text: str = "",
+    assets: Vec<Asset> = [],
+    versioned: bool = false,
+    error: str = "",
+}
+
+pub fn image_type(path: str) -> str {
+    let ext = fold(std.path.extension(path) ?? "")
+    match ext {
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif" | "heic" | "tif" | "tiff" => ext.clone(),
+        _ => "",
+    }
+}
+
+pub fn register_image(site: Site, path: str, mut bundle: Bundle) -> str needs { std.sys.Fs } {
+    let ext = image_type(path)
+    if ext.is_empty() {
+        bundle.error = "Unsupported image: $path"
+        return ""
+    }
+    let .Ok(info) = try std.sys.Fs.lstat(path) else {
+        bundle.error = "Missing image: $path"
+        return ""
+    }
+    if info.kind != .File || info.len == 0 || info.len > 67108864 {
+        bundle.error = "Expected a regular image up to 64 MiB: $path"
+        return ""
+    }
+    for item in bundle.assets {
+        if item.source == path { return item.filename.clone() }
+    }
+    let convert = site.image_format == "webp" && ext != "gif"
+    let suffix = if convert { "webp" } else { ext.clone() }
+    let stem = std.path.with_extension(std.path.file_name(path) ?? "", "") ?? ""
+    let label = slugify(stem)
+    if label.is_empty() || label.len() > 150 { label = "image" }
+    let name = "${bundle.assets.len() + 1}-$label.$suffix"
+    if bundle.versioned {
+        let id = digest("$path:${info.len}:${info.modified.ns}:${info.changed.ns}:$convert:${site.image_width}:${site.image_quality}")
+        name = "skjald-${id[0..20]}.$suffix"
+    }
+    bundle.assets.push(Asset { source: path.clone(), filename: name.clone(), convert, snapshot: info })
+    name
+}
+
+pub fn convert_args(site: Site, input: str, output: str) -> Vec<str> {
+    let width = site.image_width
+    ["magick", "-limit", "memory", "256MiB", "-limit", "disk", "1GiB",
+        "${input}[0]", "-auto-orient", "-resize", "${width}x${width}>", "-colorspace", "sRGB",
+        "-strip", "-quality", "${site.image_quality}", output.clone()]
+}
+
+pub fn prepare_image(site: Site, asset: Asset, staging: str) -> bool
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let output = std.path.join(staging, asset.filename)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(asset.source, 67108864)?
+    if std.sys.Fs.lstat(asset.source)? != asset.snapshot { return false }
+    if !asset.convert {
+        exclusive_write(output, bytes.view_of())?
+        return true
+    }
+    // Use fixed local input names and explicit decoders. User paths never enter ImageMagick syntax.
+    let ext = image_type(asset.source)
+    let input = std.path.join(staging, "input-${asset.filename}.$ext")
+    exclusive_write(input, bytes.view_of())?
+    let args = convert_args(site, "$ext:$input", output)
+    let result = std.sys.Process.run(std.sys.argv_command(args)) ?? return false
+    if result.timed_out { return false }
+    std.sys.Fs.lstat(output)?.len > 0
+}
+
+pub fn write_bundle(bundle: Bundle) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !bundle.error.is_empty() { return Outcome { error: bundle.error.clone() } }
+    if bundle.path.ends_with("/index.md") {
+        let dir = std.path.parent(bundle.path) ?? return Outcome { error: "Invalid bundle path." }
+        std.sys.Fs.create_dir(dir)?
+    }
+    exclusive_write(bundle.path, bundle.text)?
+    Outcome { path: bundle.path.clone() }
+}
+
+pub fn apply_bundle(site: Site, bundle: Bundle) -> Outcome
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if !bundle.error.is_empty() || bundle.assets.is_empty() { return write_bundle(bundle)? }
+    let dir = std.path.parent(bundle.path) ?? return Outcome { error: "Invalid bundle path." }
+    let temp = std.r#test.TempDir.with_prefix("skjald")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for asset in bundle.assets {
+        if !prepare_image(site, asset, temp.path())? {
+            return Outcome { error: "Image changed or conversion failed: ${asset.source}. Check magick and image format." }
+        }
+    }
+    std.sys.Fs.create_dir(dir)?
+    for asset in bundle.assets {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(temp.join(asset.filename)?, 67108864)?
+        exclusive_write(std.path.join(dir, asset.filename), bytes.view_of())?
+    }
+    exclusive_write(bundle.path, bundle.text)?
+    Outcome { path: bundle.path.clone() }
+}

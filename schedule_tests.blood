@@ -1,0 +1,31 @@
+namespace skjald
+
+test "dates use local midnight and accept legacy Hugo offsets" {
+    let zone = time.TimeZone.fixed(3600, "CET")
+    assert instant(zone, "2026-03-05") == instant(zone, "2026-03-04T23:00:00Z")
+    assert instant(zone, "2026-08-03T03:00:00+0200") == instant(zone, "2026-08-03T01:00:00Z")
+    assert instant(zone, "2026-02-29").is_none()
+    assert shift_day("2024-01-31", 0, 1) == "2024-02-29"
+    assert shift_day("2026-12-31", 1, 0) == "2027-01-01"
+}
+
+test "schedule changes only the requested YAML fields and validates order" {
+    let raw = "---\r\ntitle: Hello\r\ndraft: true\r\ncustom: 7 # keep\r\nexpiryDate: 2030-07-01\r\n---\r\nBody\r\n"
+    let post = Post { path: "demo.md", micro: false }
+    metadata(raw, mut post)
+    let zone = time.TimeZone.utc()
+    let now = std.time.parse_rfc3339("2026-12-01T00:00:00Z")?
+    let plan = timed_plan(post, raw, zone, now, "set", "2030-06-30 09:00")
+    assert plan.error.is_empty() && !plan.token.is_empty()
+    let result = plan.items[0].after
+    assert result.contains("draft: false\r\ncustom: 7 # keep")
+    assert result.ends_with("publishDate: 2030-06-30T09:00:00+00:00\r\n---\r\nBody\r\n")
+    assert !timed_plan(post, raw, zone, now, "set", "2030-07-01").error.is_empty()
+    assert !timed_plan(post, raw, zone, now, "set", "2020-07-01").error.is_empty()
+    let scheduled = Post { path: "demo.md", micro: false }
+    metadata(result, mut scheduled)
+    let cancelled = timed_plan(scheduled, result, zone, now, "cancel", "")
+    assert cancelled.items[0].after == raw
+    let late = std.time.parse_rfc3339("2030-06-30T10:00:00Z")?
+    assert !timed_plan(scheduled, result, zone, late, "cancel", "").error.is_empty()
+}

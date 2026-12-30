@@ -1,0 +1,200 @@
+namespace skjald
+
+pub struct Post {
+    path: str,
+    micro: bool,
+    title: str = "",
+    date: str = "",
+    publish: str = "",
+    expires: str = "",
+    draft: bool = false,
+    issue: str = "",
+    search_text: str = "",
+    excerpt: str = "",
+    cover: str = "",
+    slug: str = "",
+    proposed_slug: str = "",
+    missing: str = "",
+    filename: str = "",
+}
+
+pub fn field(doc: yaml.Doc, root: yaml.NodeId, key: str) -> str {
+    let .Some(id) = doc.get(root, key) else { return "" }
+    doc.as_str(id) ?? ""
+}
+
+priv fn preview(text: str) -> str {
+    let end = text.floor_char_boundary(std.num.min(text.len(), 640))
+    text[0..end].clone()
+}
+
+priv fn json_header(source: str, mut post: Post) {
+    let cursor = std.json.Cursor.new(source)
+    let .Some(doc) = cursor.next_doc() ?? .None else {
+        post.issue = "Invalid JSON"
+        return
+    }
+    post.title = doc.str_or("title", "") ?? ""
+    post.date = doc.str_or("date", "") ?? ""
+    post.publish = doc.str_or("publishDate", "") ?? ""
+    post.expires = doc.str_or("expiryDate", "") ?? ""
+    if post.publish.is_empty() { post.publish = doc.str_or("publishdate", "") ?? "" }
+    if post.expires.is_empty() { post.expires = doc.str_or("expirydate", "") ?? "" }
+    post.cover = doc.str_or("image", "") ?? ""
+    post.slug = doc.str_or("slug", "") ?? ""
+    if post.title.trim().is_empty() { post.issue = "Missing title" }
+    let .Ok(draft) = try doc.bool_or("draft", false) else {
+        post.issue = "Invalid draft flag"
+        return
+    }
+    post.draft = draft
+    post.excerpt = preview(source[cursor.offset()..].trim())
+}
+
+pub fn metadata(text: str, mut post: Post) {
+    let source = text.replace("\r\n", "\n")
+    if source.starts_with("{") {
+        json_header(source, mut post)
+        return
+    }
+    let is_toml = source.starts_with("+++\n")
+    let delimiter = if is_toml { "+++" } else { "---" }
+    if !is_toml && !source.starts_with("---\n") {
+        post.issue = if source.trim().is_empty() { "Empty file" } else { "Missing front matter" }
+        post.excerpt = preview(source)
+        return
+    }
+    let header = ""
+    let closed = false
+    let lines = source.lines()
+    for i in 1..lines.len() {
+        if lines[i] == delimiter {
+            closed = true
+            break
+        }
+        header.push(lines[i])
+        header.push("\n")
+    }
+    if !closed {
+        post.issue = "Unclosed front matter"
+        return
+    }
+    let body = source[(header.len() + 7)..].trim()
+    if is_toml {
+        let .Ok(doc) = try toml.parse(header) else {
+            post.issue = "Invalid TOML"
+            return
+        }
+        json_header(toml.encode_json(doc, false), mut post)
+        post.excerpt = preview(body)
+        return
+    }
+    let .Ok(doc) = try yaml.Doc.parse(header) else {
+        post.issue = "Invalid YAML"
+        return
+    }
+    let .Some(root) = doc.doc_root(0) else {
+        post.issue = "Empty YAML"
+        return
+    }
+    post.title = field(doc, root, "title")
+    post.date = field(doc, root, "date")
+    post.publish = field(doc, root, "publishDate")
+    post.expires = field(doc, root, "expiryDate")
+    if post.publish.is_empty() { post.publish = field(doc, root, "publishdate") }
+    if post.expires.is_empty() { post.expires = field(doc, root, "expirydate") }
+    post.cover = field(doc, root, "image")
+    post.slug = field(doc, root, "slug")
+    let draft = std.text.ascii_lower_str(field(doc, root, "draft"))
+    post.draft = draft == "true"
+    if post.title.trim().is_empty() { post.issue = "Missing title" }
+    if draft != "" && draft != "false" && draft != "true" { post.issue = "Invalid draft flag" }
+    post.excerpt = preview(body)
+}
+
+pub fn fold(text: str) -> str {
+    std.text.ascii_lower_str(text).replace("Æ", "æ").replace("Ø", "ø").replace("Å", "å")
+}
+
+pub fn scan(dir: str, micro: bool, query: str, mut posts: Vec<Post>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    let bundle = false
+    for item in entries {
+        if item.kind == .File && item.name == "index.md" { bundle = true }
+    }
+    for item in entries {
+        if item.name.starts_with(".") || (bundle && item.name != "index.md") { continue }
+        let path = std.path.join(dir, item.name)
+        if item.kind == .Dir {
+            scan(path, micro, query, mut posts)?
+        } else if item.kind == .File && item.name.ends_with(".md") && item.name != "_index.md" {
+            let name = if bundle { std.path.file_name(dir) ?? "" } else { item.name.clone() }
+            let post = Post { path: path.clone(), micro, filename: name.clone() }
+            let result: Option<str> = try std.sys.Fs.read_text(path)
+            let .Some(text) = result else {
+                post.issue = "Read error or invalid UTF-8"
+                if query.is_empty() { posts.push(move post) }
+                continue
+            }
+            metadata(text, mut post)
+            if post.issue.is_empty() {
+                post.missing = missing_photo(dir, post.cover, text)
+                if !post.missing.is_empty() { post.issue = "Missing image" }
+                else if post.date.is_empty() { post.issue = "Missing date" }
+            }
+            post.cover = local_cover(dir, post)
+            post.search_text = fold("$name\n$text")
+            if query.is_empty() || post.search_text.contains(query) {
+                posts.push(move post)
+            }
+        }
+    }
+}
+
+priv fn local_cover(dir: str, post: Post) -> str needs { std.sys.Fs } {
+    let ref = post.cover.clone()
+    if ref.is_empty() || ref.starts_with("/") || ref.contains(":") {
+        let start = post.excerpt.find("![") ?? return ""
+        let rest = post.excerpt[start..].clone()
+        let at = rest.find("](") ?? return ""
+        let body = rest[at + 2..].clone()
+        let end = body.find(")") ?? return ""
+        ref = body[0..end].clone().split(" \"")[0].clone()
+    }
+    let name = ""
+    std.enc.push_percent_decode(mut name, ref) ?? return ""
+    if name.contains("/") || name.contains("\\") || name.contains(":") || image_type(name).is_empty() { return "" }
+    let path = std.path.join(dir, name)
+    let info = std.sys.Fs.lstat(path) ?? return ""
+    if info.kind != .File { return "" }
+    path
+}
+
+@derive(Copy)
+pub struct Totals {
+    articles: u64 = 0,
+    micro: u64 = 0,
+    drafts: u64 = 0,
+    issues: u64 = 0,
+}
+
+pub fn summary(posts: Vec<Post>) -> Totals {
+    let t = Totals {}
+    for p in posts {
+        if p.micro { t.micro += 1 } else { t.articles += 1 }
+        if p.draft { t.drafts += 1 }
+        if !p.issue.is_empty() { t.issues += 1 }
+    }
+    t
+}
+
+pub fn collect(site: Site, query: str, only_micro: bool) -> Vec<Post>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let posts: Vec<Post> = []
+    let needle = fold(query)
+    if !only_micro { scan(site.articles, false, needle, mut posts)? }
+    if !site.micro.is_empty() { scan(site.micro, true, needle, mut posts)? }
+    posts.sort_by_key { p => p.path.clone() }
+    posts
+}

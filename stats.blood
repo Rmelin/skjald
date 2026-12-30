@@ -1,0 +1,175 @@
+namespace skjald
+
+pub struct MonthCount {
+    day: str,
+    articles: u64 = 0,
+    micro: u64 = 0,
+}
+
+pub struct Stats {
+    year: str = "",
+    months: Vec<MonthCount> = [],
+    published: u64 = 0,
+    expired: u64 = 0,
+    scheduled: u64 = 0,
+    drafts: u64 = 0,
+    unknown: u64 = 0,
+    recent: u64 = 0,
+    previous: u64 = 0,
+    articles: u64 = 0,
+    micro: u64 = 0,
+    peak: u64 = 0,
+    upcoming: Vec<Entry> = [],
+}
+
+// Each post belongs to one current status. Historical publications include expired posts.
+pub fn statistics(posts: Vec<Post>, cal: Calendar, year: str) -> Stats {
+    let first = std.time.parse_date("$year-01-01") ?? return Stats {}
+    if first.year < 1678 || first.year > 2261 || cal.today.is_empty() { return Stats {} }
+    let stats = Stats { year: year.clone() }
+    for i in 0..12u64 {
+        stats.months.push(MonthCount { day: std.time.format_date(std.time.add_months(first, i.to_i64())) })
+    }
+    let recent = shift_day(cal.today, -29, 0)
+    let previous = shift_day(cal.today, -59, 0)
+    for post in posts {
+        if post.draft { stats.drafts += 1 }
+    }
+    for event in cal.entries {
+        let post = posts[event.index]
+        if post.draft || !event.valid_window { continue }
+        if event.status == "Scheduled" || event.status == "Expires" {
+            stats.upcoming.push(event.clone())
+        }
+        if event.expiry { continue }
+        if event.status == "Scheduled" {
+            stats.scheduled += 1
+            continue
+        }
+        if event.status == "Expired" { stats.expired += 1 }
+        else { stats.published += 1 }
+        if !(std.text.cmp(event.day, recent) is .Less) { stats.recent += 1 }
+        else if !(std.text.cmp(event.day, previous) is .Less) { stats.previous += 1 }
+        if !event.day.starts_with("$year-") { continue }
+        let date = std.time.parse_date(event.day) ?? continue
+        let i = date.month.to_u64() - 1
+        if post.micro {
+            stats.micro += 1
+            stats.months[i].micro += 1
+        } else {
+            stats.articles += 1
+            stats.months[i].articles += 1
+        }
+        stats.peak = std.num.max(stats.peak, stats.months[i].articles + stats.months[i].micro)
+    }
+    stats.unknown = posts.len() - stats.drafts - stats.scheduled - stats.expired - stats.published
+    stats
+}
+
+pub fn stats_year(cal: Calendar) -> str {
+    if cal.today.is_empty() { return "" }
+    cal.today[0..4].clone()
+}
+
+priv fn trend(stats: Stats) -> str {
+    let diff = stats.recent.to_i64() - stats.previous.to_i64()
+    let sign = if diff > 0 { "+" } else { "" }
+    "Last 30 days: ${stats.recent} · prior 30: ${stats.previous} ($sign$diff)"
+}
+
+priv fn year_totals(stats: Stats) -> str {
+    "${stats.year} · ${stats.articles + stats.micro} posts · ${stats.articles} articles · ${stats.micro} micro"
+}
+
+priv fn upcoming_label(posts: Vec<Post>, event: Entry) -> str {
+    let verb = if event.expiry { "Expire" } else { "Publish" }
+    "${event.day} ${event.clock}  $verb  ${post_label(posts[event.index])}"
+}
+
+priv fn chart_bar(n: u64, peak: u64, size: u64) -> str {
+    if n == 0 || peak == 0 { return "" }
+    let bar = ""
+    for _ in 0..((n * size + peak - 1) / peak) { bar.push("█") }
+    bar
+}
+
+pub fn draw_stats(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    let st = s.stats
+    if st.months.is_empty() {
+        line(mut v, " Check site timezone.", p.red, p.base, true)
+        return
+    }
+    let width = v.width().to_u64()
+    let compact = width < 50
+    line(mut v, " Statistics · ${s.cal.today} · ${s.cal.zone}", p.accent, p.panel, true)
+    let space = rows - 5
+    if rows >= 12 {
+        if compact {
+            line(mut v, " Published ${st.published} · Drafts ${st.drafts}", p.green, p.base, true)
+            line(mut v, " Scheduled ${st.scheduled} · Expired ${st.expired}", p.blue, p.base, false)
+            line(mut v, " Unknown ${st.unknown} · 30d ${st.recent} vs ${st.previous}", p.muted, p.base, false)
+        } else {
+            line(mut v, " Published ${st.published}    Scheduled ${st.scheduled}    Drafts ${st.drafts}", p.green, p.base, true)
+            line(mut v, " Expired ${st.expired}    Unknown ${st.unknown}    · local metadata", p.muted, p.base, false)
+            line(mut v, " ${trend(st)}", p.text, p.base, true)
+        }
+        space -= 3
+    }
+    let count = st.upcoming.len()
+    let show_events = s.cursor >= 12
+    let extra = if space >= 15 { std.num.min(space - 14, std.num.max(count, 1u64)) } else { 0 }
+    if !show_events || extra > 0 {
+        let title = if compact { "${st.year} · ${st.articles} art / ${st.micro} micro" } else { year_totals(st) }
+        line(mut v, " $title", p.accent, p.panel, true)
+        let page = std.num.min(12u64, space - 1)
+        let first = if show_events { 0 } else { (s.cursor / page) * page }
+        for i in first..std.num.min(first + page, 12u64) {
+            let m = st.months[i]
+            let date = std.time.parse_date(m.day) ?? continue
+            let total = m.articles + m.micro
+            let bar = chart_bar(total, st.peak, if compact { 7 } else { 20 })
+            let pad = if total < 10 { " " } else { "" }
+            let label = "${std.time.month_short(date.month)}  $pad$total  $bar"
+            if !compact {
+                for _ in (bar.len() / 3)..20u64 { label.push(" ") }
+                label.push("  ${m.articles} art / ${m.micro} micro")
+            }
+            if s.focus && s.cursor == i { choice(mut v, label, true, p) }
+            else { line(mut v, "   $label", if total > 0 { p.blue } else { p.muted }, p.base, false) }
+        }
+    }
+    if extra > 0 || show_events {
+        line(mut v, " Upcoming · $count", p.accent, p.panel, true)
+        if count == 0 { line(mut v, " No upcoming events", p.muted, p.base, false)
+            return
+        }
+        let page = if extra == 0 { space - 1 } else { extra }
+        let first = if show_events { ((s.cursor - 12) / page) * page } else { 0 }
+        for i in first..std.num.min(first + page, count) {
+            choice(mut v, upcoming_label(s.posts, st.upcoming[i]), s.focus && s.cursor == i + 12, p)
+        }
+    }
+}
+
+pub fn stats_command(site: Site, args: Args) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.words.len() > 2 || args.drafts || args.micro || args.edit || args.apply || args.all || args.history ||
+        args.undo || args.ignore || args.reverse || args.link || args.dry_run || args.approve.is_some() ||
+        args.image.is_some() || args.slug.is_some() || args.description.is_some() || args.tags.is_some() ||
+        args.categories.is_some() || args.publish.is_some() || args.expires.is_some() { return problem("Usage: skjald stats [YEAR]") }
+    let zone = time.load_system(site.timezone) ?? return problem("Check site timezone.")
+    let posts = collect(site, "", false)?
+    let cal = calendar(posts, zone, site.timezone, std.sys.Clock.wall())
+    let st = statistics(posts, cal, args.words.get_cloned(1) ?? stats_year(cal))
+    if st.months.is_empty() { return problem("Use a year from 1678 to 2261.") }
+    let out = "${printable(site.name)} · ${cal.today} · ${printable(cal.zone)} · local metadata\n"
+    out.push("Published ${st.published} · Scheduled ${st.scheduled} · Drafts ${st.drafts} · Expired ${st.expired} · Unknown ${st.unknown}\n")
+    out.push("${trend(st)}\n\n${year_totals(st)}\nMonth\tArticles\tMicro\tTotal\n")
+    for m in st.months {
+        let total = m.articles + m.micro
+        out.push("${m.day[0..7]}\t${m.articles}\t${m.micro}\t$total\t${chart_bar(total, st.peak, 20)}\n")
+    }
+    out.push("\nUpcoming · ${st.upcoming.len()}\n")
+    for event in st.upcoming { out.push("${upcoming_label(posts, event)}\n") }
+    std.sys.Stdio.write_out(out)?
+    0
+}

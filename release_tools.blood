@@ -1,0 +1,131 @@
+namespace skjald
+
+pub struct Step {
+    output: str = "",
+    error: str = "",
+}
+
+pub fn invoke(site: Site, args: Vec<str>) -> Step needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args)
+    cmd.cwd = site.root.clone()
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 600000000000
+    let result = std.sys.Process.run_status(cmd) ?? return Step { error: "Cannot run ${args[0]} or command timed out." }
+    if result.status != (std.sys.Exit.Code { code: 0 }) || result.timed_out {
+        let detail = if result.stderr.is_empty() { result.stdout.trim() } else { result.stderr.trim() }
+        return Step { error: "${args[0]} failed: ${printable(detail)}" }
+    }
+    Step { output: result.stdout.clone() }
+}
+
+priv fn add_layout(cfg: Publishing, mut args: Vec<str>) {
+    if !cfg.layout_dir.is_empty() {
+        args.push("--layoutDir")
+        args.push(cfg.layout_dir.clone())
+    }
+}
+
+pub fn preview_args(cfg: Publishing) -> Vec<str> {
+    let port = cfg.preview_port
+    let args: Vec<str> = ["hugo", "server", "--bind", "127.0.0.1", "--port", "$port", "--buildDrafts",
+        "--renderToMemory", "--noBuildLock", "--baseURL", "http://127.0.0.1:$port/"]
+    add_layout(cfg, mut args)
+    args
+}
+
+pub fn preview_site(site: Site) -> u8 needs { std.sys.Stdio, std.sys.Process } {
+    let port = site.publishing.preview_port
+    if port < 1024 || port > 65535 { return problem("Set preview_port to 1024–65535.") }
+    let cmd = std.sys.argv_command(preview_args(site.publishing))
+    cmd.cwd = site.root.clone()
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }
+    let child = std.sys.spawn_io(cmd, opts) ?? return problem("Cannot start Hugo. Check Hugo and the site directory.")
+    if !std.sys.Stdio.is_tty(0) {
+        let status = std.sys.IoChild.wait(move child) ?? return 1
+        if status is .Code { code } { return code }
+        return 1
+    }
+    defer std.sys.IoChild.abort(move child)
+    let early = child.wait_within(600000000) ?? return problem("Cannot check Hugo preview.")
+    if early.is_some() { return problem("Hugo exited during startup. Check the build and port.") }
+    std.sys.Stdio.write_out("\nPreview with drafts: http://127.0.0.1:$port/ · Enter to stop\n") ?? return 1
+    let input = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut input) ?? return 1
+    let ended = child.try_wait() ?? return 1
+    if ended.is_some() { return problem("Hugo exited before preview was stopped.") }
+    0
+}
+
+pub fn build_args(cfg: Publishing, dest: str) -> Vec<str> {
+    let args: Vec<str> = ["hugo", "--minify", "--noBuildLock", "--buildDrafts=false", "--buildFuture=false",
+        "--buildExpired=false", "--destination", dest.clone()]
+    add_layout(cfg, mut args)
+    args
+}
+
+pub fn verify_output(site: Site, dest: str) -> str needs { std.sys.Fs } {
+    if site.publishing.required.is_empty() { return "Configure at least one required output file." }
+    for file in site.publishing.required {
+        if file.is_empty() || file.starts_with("/") || file.split("/").contains("..") {
+            return "Invalid required path: $file"
+        }
+        let full = std.path.join(dest, file)
+        let resolved = std.sys.Fs.resolve(full) ?? return "Cannot resolve output: $file"
+        let root = std.sys.Fs.resolve(dest) ?? return "Cannot resolve build directory."
+        if !resolved.starts_with("$root/") { return "Output escapes build directory: $file" }
+        let info = std.sys.Fs.lstat(full) ?? return "Missing build output: $file"
+        if info.kind != .File || info.len == 0 { return "Empty or invalid build output: $file" }
+    }
+    ""
+}
+
+pub fn transfer_args(cfg: Publishing, dest: str, dry: bool) -> Vec<str> {
+    if cfg.method == "script" {
+        if dry { return [] }
+        let argv = cfg.script.clone()
+        argv.push(dest.clone())
+        return argv
+    }
+    let argv: Vec<str> = ["rsync", "-az", "--checksum", "--itemize-changes", "--safe-links", "--filter=protect .well-known/acme-challenge/***"]
+    if cfg.method == "rsync" {
+        argv.push("-e")
+        argv.push("ssh -p ${cfg.port} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15")
+    }
+    if dry { argv.push("--dry-run") }
+    if cfg.delete { argv.push("--delete") }
+    argv.push("--")
+    argv.push("$dest/")
+    argv.push(cfg.target.clone())
+    argv
+}
+
+pub fn target_error(site: Site) -> str needs { std.sys.Fs } {
+    let cfg = site.publishing
+    if cfg.method == "none" { return "" }
+    if cfg.method == "script" {
+        if cfg.script.is_empty() || !cfg.script[0].starts_with("/") { return "Configure an absolute deployment script path." }
+        return ""
+    }
+    if cfg.method == "local" {
+        if !cfg.target.starts_with("/") || cfg.target.contains(":") || cfg.delete {
+            return "Local deployment requires an absolute target and delete=false."
+        }
+        let target = std.sys.Fs.resolve(cfg.target) ?? return "Cannot resolve local target."
+        let root = std.sys.Fs.resolve(site.root) ?? return "Cannot resolve site root."
+        if target == "/" || target == root || root.starts_with("$target/") || target.starts_with("$root/") {
+            return "Choose a separate local deployment directory outside the site."
+        }
+        let dir = std.sys.Fs.lstat(cfg.target) ?? return "Create the local target directory before deployment."
+        if dir.kind != .Dir { return "Local deployment target must be an existing directory." }
+        return ""
+    }
+    if cfg.method != "rsync" { return "Unknown deployment method: ${cfg.method}" }
+    if cfg.port == 0 || cfg.port > 65535 { return "Invalid SSH port." }
+    let valid = regex.Matcher.compile(r"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9.-]*:(~?/)?[a-zA-Z0-9_][a-zA-Z0-9_./-]*$", .{}) ?? return "Cannot validate remote."
+    if regex.find(valid, cfg.target).is_none() || cfg.target.contains("..") || printable(cfg.target) != cfg.target {
+        return "Use [user@]host:directory with a dedicated non-root destination."
+    }
+    ""
+}

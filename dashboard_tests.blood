@@ -1,0 +1,263 @@
+namespace skjald
+
+priv fn fixture() -> Screen {
+    let posts: Vec<Post> = [
+        Post { path: "one.md", title: "First post", micro: false, draft: true, search_text: "first post\næble", excerpt: "Æble" },
+        Post { path: "two.md", title: "Short note", micro: true, search_text: "short note" },
+    ]
+    let totals = summary(posts)
+    let s = Screen {
+        name: "example.org", branch: "main", git: "clean", sites: ["example.org", "other"],
+        posts: move posts, totals, icons: false,
+    }
+    filter_posts(mut s)
+    s
+}
+
+priv fn key(mut s: Screen, code: u32) {
+    let _ = handle(mut s, .Key { code, kind: terminal.KEY_PRESS, mods: 0 })
+}
+
+test "calendar groups events and navigates leap days, months and drafts" {
+    let s = fixture()
+    s.posts[0].date = "2024-02-29"
+    s.posts[1].date = "2024-02-28T23:30:00-0200"
+    s.posts[1].expires = "2024-03-01T10:00:00Z"
+    s.cal = calendar(s.posts, time.TimeZone.utc(), "UTC", std.time.parse_rfc3339("2024-02-29T00:00:00Z")?)
+    key(mut s, 'C')
+    assert s.visible.len() == 2 && s.cal.entries[1].status == "Scheduled"
+    let app = tui.TestApp.new<u8>(96, 24)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("February 2024") && app.contains("29+") && app.contains("Short note")
+    app.resize(114, 24)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("February 2024") && app.contains("29+") && app.contains("Short note")
+    app.resize(40, 10)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("2024-02-29") && app.contains("2 events")
+    key(mut s, terminal.KEY_TAB)
+    assert s.cursor == 1
+    key(mut s, 'l')
+    assert s.cal.day == "2024-03-01" && s.visible.len() == 1
+    key(mut s, ']')
+    assert s.cal.day == "2024-04-01"
+    key(mut s, 't')
+    key(mut s, 'm')
+    assert s.form.micro && s.form.values[5] == "2024-02-29 09:00"
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 'D')
+    key(mut s, 'S')
+    assert s.cal.mode == "set" && s.cal.input == "2024-02-29 09:00"
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.cal.mode.is_empty() && s.operation.is_empty()
+}
+
+test "statistics browse years and open the selected expiry on a shared day" {
+    let s = fixture()
+    s.posts[1].date = "2026-03-05T10:00:00Z"
+    s.posts[1].expires = "2026-03-05T12:00:00Z"
+    s.cal = calendar(s.posts, time.TimeZone.utc(), "UTC", std.time.parse_rfc3339("2026-02-01T10:00:00Z")?)
+    key(mut s, 'T')
+    assert s.section == 10 && s.cursor == 1
+    let app = tui.TestApp.new<u8>(96, 24)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Upcoming · 2") && app.contains("Scheduled 1") && app.contains("Last 30 days")
+    key(mut s, '[')
+    assert s.stats.year == "2025"
+    key(mut s, terminal.KEY_ENTER)
+    assert s.cal.day == "2025-02-01"
+    key(mut s, 'T')
+    key(mut s, terminal.KEY_TAB)
+    key(mut s, 'j')
+    app.resize(36, 9)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("12:00  Expire")
+    key(mut s, terminal.KEY_ENTER)
+    assert s.section == 8 && s.cal.day == "2026-03-05" && s.cursor == 1
+}
+
+test "selecting a photo opens a draft without saving it" {
+    let s = fixture()
+    s.library = Library { active: true, photos: [Photo { path: "/images/one.jpg", origin: "assets", size: 12 }] }
+    search_media(mut s.library)
+    key(mut s, 'm')
+    assert !s.library.active && s.form.active && s.form.micro && !s.form.save
+    assert draft_from(s.form).image == "/images/one.jpg"
+}
+
+test "preview follows post navigation, toggles, and hides on narrow screens" {
+    let s = fixture()
+    s.posts[0].cover = "/blog/apple.jpg"
+    s.posts[1].cover = "/micro/berry.jpg"
+    assert preview_width(s, 54, 18) == 0
+    assert preview_path(s, 114, 24) == "/blog/apple.jpg"
+    key(mut s, 'l')
+    key(mut s, 'j')
+    assert preview_path(s, 80, 24) == "/micro/berry.jpg"
+    key(mut s, ' ')
+    assert preview_width(s, 114, 24) == 0
+    key(mut s, ' ')
+    key(mut s, terminal.KEY_ENTER)
+    assert preview_path(s, 114, 24).is_empty()
+}
+
+test "media zoom on small screens and bounded PPM decoding" {
+    let s = fixture()
+    s.library = Library { active: true, photos: [Photo { path: "/demo.jpg", origin: "assets", size: 12 }] }
+    search_media(mut s.library)
+    key(mut s, terminal.KEY_ENTER)
+    assert preview_width(s, 38, 12) == 38
+    s.requested = preview_path(s, 38, 12)
+    assert s.requested == "/demo.jpg"
+    let bytes: Vec<u8> = [80, 54, 10, 49, 32, 50, 10, 50, 53, 53, 10, 255, 255, 255, 0, 0, 0]
+    s.thumb = parse_thumbnail(s.requested, bytes.clone())
+    assert s.thumb.width == 1 && s.thumb.height == 2
+    let app = tui.TestApp.new<u8>(38, 12)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("▀")
+    s.monochrome = true
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("@") && !app.contains("▀")
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.library.active && !s.library.expanded
+    bytes.push(255)
+    assert parse_thumbnail("bad", move bytes).width == 0
+}
+
+test "Kitty fits the preview inside a canvas using the reported cell aspect" {
+    let photo = Thumbnail { width: 800, height: 500 }
+    let area = ui.tokens.Area { x: 10, y: 3, w: 60, h: 10 }
+    let ws = terminal.Winsize { ws_row: 32, ws_col: 100, ws_xpixel: 1000, ws_ypixel: 640 }
+    let fit = fit_kitty(area, ws, photo)
+    assert fit.w == 32 && fit.h == 10 && fit.x == 24 && fit.y == 3
+    let tall = fit_kitty(area, ws, Thumbnail { width: 100, height: 500 })
+    assert tall.w == 4 && tall.h == 10 && tall.x == 38
+}
+
+test "Kitty uses scoped image IDs and only encoded PNG payloads" {
+    let area = ui.tokens.Area { x: 4, y: 2, w: 10, h: 5 }
+    let frame = kitty_frame(123, area, "abcd")
+    assert frame.starts_with("\x1b7\x1b[3;5H\x1b_Ga=T,f=100,t=d,i=123,c=10,r=5,")
+    assert frame.ends_with("m=0;abcd\x1b\\\x1b8")
+    assert kitty_delete(123).contains("d=I,i=123,")
+    assert kitty_thumbnail("bad", "not a PNG").png.is_empty()
+}
+
+test "cover lookup stays beside the post and filters remote links" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/blog")?
+        std.sys.write_text("/blog/local.jpg", "image")?
+        std.sys.write_text("/outside.jpg", "private")?
+        std.sys.write_text("/blog/demo.md", "---\ntitle: Demo\n---\nText ![caption](local.jpg)")?
+        let posts: Vec<Post> = []
+        scan("/blog", false, "", mut posts)?
+        assert posts[0].cover == "/blog/local.jpg"
+        assert excerpt_text(posts[0]) == "Text"
+        for ref in ["../outside.jpg", "https://example.org/local.jpg", "%2e%2e%2foutside.jpg"] {
+            std.sys.write_text("/blog/demo.md", "---\ntitle: Demo\nimage: $ref\n---\nText")?
+            posts.clear()
+            scan("/blog", false, "", mut posts)?
+            assert posts[0].cover.is_empty()
+        }
+    }
+}
+
+test "dashboard, filters, details and responsive layout" {
+    let s = fixture()
+    let app = tui.TestApp.new<u8>(96, 24)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("example.org")
+    assert app.contains("First post")
+    assert app.contains("Short note")
+    assert app.contains("Microposts")
+    key(mut s, 'j')
+    key(mut s, terminal.KEY_DOWN)
+    key(mut s, 'l')
+    app.resize(44, 10)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Short note")
+    assert !app.contains("First post")
+    key(mut s, terminal.KEY_ENTER)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("two.md")
+    key(mut s, terminal.KEY_ESCAPE)
+    assert !s.detail
+    app.resize(26, 6)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("resize")
+}
+
+test "live full-text search, Unicode backspace and escape" {
+    let s = fixture()
+    key(mut s, '/')
+    key(mut s, 'Æ')
+    assert s.visible.len() == 1
+    key(mut s, terminal.KEY_BACKSPACE)
+    assert s.query.is_empty()
+    assert s.visible.len() == 2
+    key(mut s, 'q')
+    assert s.visible.is_empty()
+    key(mut s, terminal.KEY_ENTER)
+    assert !s.typing
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.visible.len() == 2
+}
+
+test "help and switch site" {
+    let s = fixture()
+    key(mut s, '?')
+    assert s.help
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 's')
+    key(mut s, 'j')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.next_site == "other"
+}
+
+test "theme and icon settings" {
+    let s = fixture()
+    change_section(mut s, 6)
+    key(mut s, 'l')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.theme == "latte"
+    key(mut s, 'j')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.icons
+}
+
+test "publish hotkey needs a separate review before leaving the dashboard" {
+    let s = fixture()
+    key(mut s, 'p')
+    assert s.review == "publish" && s.operation.is_empty()
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.review.is_empty() && s.operation.is_empty()
+    key(mut s, 'd')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.operation == "dry-run"
+}
+
+test "compose review, cancel and save with editor" {
+    let s = fixture()
+    key(mut s, 'n')
+    key(mut s, terminal.KEY_ENTER)
+    assert !s.form.review
+    key(mut s, 'Å')
+    key(mut s, 'q')
+    key(mut s, terminal.KEY_TAB)
+    key(mut s, 'a')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.form.review && !s.form.save
+    assert draft_from(s.form).tags == "a"
+    let app = tui.TestApp.new<u8>(96, 22)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Review article")
+    assert app.contains("aaq")
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, terminal.KEY_ESCAPE)
+    assert !s.form.active && !s.form.save
+    key(mut s, 'm')
+    key(mut s, 'e')
+    key(mut s, terminal.KEY_ENTER)
+    key(mut s, 'e')
+    assert s.form.micro && s.form.save && s.edit
+}

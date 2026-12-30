@@ -1,0 +1,72 @@
+"""Check the real terminal renderer with a temporary site, ImageMagick and tmux."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+
+EXE = Path(__file__).resolve().parents[1] / "skjald"
+
+
+def tm(*args):
+    return subprocess.check_output(["tmux", "-L", f"preview-{os.getpid()}", "-f", "/dev/null", *args], text=True)
+
+
+def expect(*parts):
+    for _ in range(120):
+        screen = tm("capture-pane", "-pt", "test")
+        if all(part in screen for part in parts):
+            return screen
+        time.sleep(0.04)
+    raise AssertionError((parts, screen))
+
+
+def send(*keys):
+    tm("send-keys", "-t", "test", *keys)
+
+
+def check(base):
+    blog = base / "content/blog"
+    blog.mkdir(parents=True)
+    for name in ("Apple", "Berry"):
+        folder = blog / name
+        folder.mkdir()
+        (folder / "index.md").write_text(f"---\ntitle: {name}\nimage: {name}.png\n---\nBody of {name}.")
+        subprocess.run(["magick", "-size", "80x50", "gradient:red-blue", str(folder / f"{name}.png")], check=True)
+    (blog / "broken.jpg").write_text("bad")
+    site = dict(name="test", root=str(base), articles=str(blog), micro="")
+    (base / "config.json").write_text(json.dumps(dict(active="test", sites=[site])))
+    try:
+        tm("new-session", "-d", "-x", "114", "-y", "27", "-s", "test", "env", "-u", "NO_COLOR",
+           "COLORTERM=truecolor", "TERM=xterm-256color", f"SKJALD_HOME={base}", str(EXE))
+        expect("Latest by date", "Body of Apple", "▀")
+        assert tm("capture-pane", "-ept", "test").count("48;2;") > 30
+        send("l", "j")
+        expect("Body of Berry", "▀")
+        send("M")
+        expect("Media", "Apple.png", "▀")
+        send("j")
+        expect("2/3", "▀")
+        send("Enter")
+        expanded = expect("Berry.png", "▀")
+        assert "Apple.png" not in expanded
+        send("j")
+        expect("Preview unavailable")
+        send("Escape")
+        expect("Media")
+        tm("resize-window", "-t", "test", "-x", "55", "-y", "17")
+        send("k", "Enter")
+        expect("Berry.png", "▀")
+        send("q")
+        expect("Latest by date")
+        send("q")
+        print("OK: live post covers, media, navigation, zoom, invalid file, narrow terminal")
+    finally:
+        subprocess.run(["tmux", "-L", f"preview-{os.getpid()}", "kill-server"], stderr=subprocess.DEVNULL)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="skjald-preview-") as directory:
+        check(Path(directory))

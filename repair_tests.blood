@@ -1,0 +1,82 @@
+namespace skjald
+
+test "new headers keep existing bytes and stay private" {
+    let post = Post { path: "/blog/raspberry-pi/index.md", filename: "raspberry-pi", micro: false, issue: "Missing front matter" }
+    let original = "Æble\r\n\r\nAnden linje\r\n"
+    let out = repair_text(post, original, "2026-03-10") ?? ""
+    assert out.starts_with("---\r\ntitle: \"Raspberry Pi\"\r\n")
+    assert out.contains("draft: true\r\n")
+    assert out.ends_with(original)
+    assert repair_text(post, "---\ninvalid", "2026-03-10").is_none()
+    assert warning_title("2026-11-30") == "2026-11-30"
+    assert suggested_date("2026-02-30", "2026-10-04") == "2026-10-04"
+    assert suggested_date("2026-02-28-name", "2026-10-04") == "2026-02-28"
+}
+
+test "repair isolated YAML fields without rewriting custom keys and body" {
+    let post = Post { path: "/blog/a.md", filename: "a.md", micro: false, issue: "Missing title" }
+    let source = "---\ndate: 2020-04-04\ncustom: 7 # keep\n---\nBody"
+    let title = repair_text(post, source, "") ?? ""
+    assert title == "---\ndate: 2020-04-04\ncustom: 7 # keep\ntitle: \"A\"\n---\nBody"
+    post.issue = "Invalid draft flag"
+    let draft = repair_text(post, "---\ntitle: A\ndraft: perhaps\n---\nText", "") ?? ""
+    assert draft == "---\ntitle: A\ndraft: true\n---\nText"
+    assert repair_text(post, "---\ntitle: A\ndraft: [no]\n---\n", "").is_none()
+    assert repair_text(post, "+++\ntitle = 'A'\n+++\n", "").is_none()
+}
+
+test "duplicate slug suggests a unique draft URL and leaves the public URL alone" {
+    provide { std.sys.MemFs } {
+        let site = Site { name: "test", root: "/web", articles: "/blog", micro: "" }
+        std.sys.Fs.make_dir_all("/blog")?
+        let posts: Vec<Post> = [
+            Post { path: "/blog/public.md", micro: false, slug: "hello" },
+            Post { path: "/blog/other.md", micro: false, slug: "hello", filename: "other.md", draft: true },
+            Post { path: "/blog/taken.md", micro: false, slug: "other-2" },
+        ]
+        inspect_posts("/home", site, mut posts)
+        assert posts[0].issue.is_empty()
+        assert posts[1].issue == "Duplicate draft slug"
+        assert posts[1].proposed_slug == "other-3"
+        let raw = "---\ntitle: Other\ndraft: true\nslug: hello\n---\nText"
+        let proposal = repair_text(posts[1], raw, "") ?? ""
+        assert proposal.contains("slug: \"other-3\"")
+        assert proposal.contains("draft: true")
+    }
+}
+
+test "missing local photo detection ignores external links and Markdown examples" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/blog")?
+        let body = "![url](https://example.org/a.jpg)\n`![demo](a.jpg)`\n```\n![example](b.jpg)\n```"
+        assert missing_photo("/blog", "/images/site.png", body).is_empty()
+        assert missing_photo("/blog", "", "$body\n![Alt](leaf.jpg \"Title\")") == "leaf.jpg"
+        std.sys.write_text("/blog/leaf.jpg", "ok")?
+        assert missing_photo("/blog", "leaf.jpg", "").is_empty()
+    }
+}
+
+test "approval covers both old text and new text and excludes manual cases" {
+    let plan = Repairs { items: [Repair { path: "/post", issue: "Empty file", before: "a", after: "b" }] }
+    repair_diff(mut plan)
+    let first = plan.token.clone()
+    assert !first.is_empty() && plan.rows.contains("- a") && plan.rows.contains("+ b")
+    plan.items[0].before = "changed"
+    repair_diff(mut plan)
+    assert plan.token != first
+    plan.items[0].reason = "Manual review"
+    repair_diff(mut plan)
+    assert plan.token.is_empty()
+}
+
+test "repair prompt ignores key repeats and never approves a read-only review" {
+    let s = Screen { name: "test", git: "", branch: "", sites: [], posts: [], totals: Totals {} }
+    s.fixes.active = true
+    let _ = fix_key(mut s, 'y', terminal.KEY_PRESS)
+    assert s.fixes.request.is_empty()
+    s.fixes.confirm = true
+    let _ = fix_key(mut s, 'y', terminal.KEY_REPEAT)
+    assert s.fixes.request.is_empty()
+    let _ = fix_key(mut s, 'y', terminal.KEY_PRESS)
+    assert s.fixes.request == "apply"
+}

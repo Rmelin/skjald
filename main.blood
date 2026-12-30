@@ -1,0 +1,270 @@
+namespace skjald
+
+pub const VERSION: str = "0.0.8"
+
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(help: "Show drafts only")
+    drafts: bool,
+    @cli.Command(help: "Show microposts only")
+    micro: bool,
+    @cli.Command(help: "Open the new draft in your editor")
+    edit: bool,
+    slug: Option<str>,
+    description: Option<str>,
+    tags: Option<str>,
+    categories: Option<str>,
+    publish: Option<str>,
+    expires: Option<str>,
+    image: Option<str>,
+    apply: bool,
+    all: bool,
+    history: bool,
+    undo: bool,
+    ignore: bool,
+    reverse: bool,
+    link: bool,
+    approve: Option<str>,
+    dry_run: bool,
+    @cli.Command(positional: true)
+    words: Vec<str>,
+}
+
+pub fn usage() -> str {
+    "skjald $VERSION — Write. Manage. Publish.\n\nskjald                       Interactive dashboard · C calendar · T statistics\nskjald stats [YEAR]\nskjald schedule list\nskjald schedule set|expire POST TIMESTAMP\nskjald schedule cancel|clear POST\n           [--dry-run | --apply --approve TOKEN]\nskjald init | doctor | status | warnings\nskjald fix [POST | --all | --undo | --history] [--ignore | --image FILE]\n           [--dry-run | --apply --approve TOKEN]\nskjald site add NAME ROOT [ARTICLES [MICRO]]\nskjald site list | site use NAME\nskjald list [--drafts] [--micro]\nskjald search TEXT [--drafts] [--micro]\nskjald new TITLE [--slug NAME] [--image FILE] [--edit]\nskjald micro TEXT [--image FILE] [--edit]\nskjald edit TITLE|BUNDLE|PATH\nskjald source list\nskjald sync [NOTE.md] [--reverse | --link] [--dry-run | --apply [--approve TOKEN]]\nskjald media [SEARCH]\nskjald preview | build | history\nskjald publish [--dry-run]   Build, configured Git steps and deployment\nskjald deploy [--dry-run]    Build and deploy without Git writes\n\nDraft options: --tags a,b --categories a,b --description TEXT\n               --publish TIMESTAMP --expires 7d|TIMESTAMP\nUse absolute site paths. ARTICLES defaults to ROOT/content/blog.\n"
+}
+
+pub fn problem(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("skjald: $message")
+    1
+}
+
+pub fn printable(value: str) -> str {
+    let text = ""
+    for c in value.chars() {
+        let code: u32 = c
+        if code < 32 || (code >= 127 && code <= 159) {
+            text.push(" ")
+        } else {
+            std.text.push_char(mut text, c)
+        }
+    }
+    text
+}
+
+pub fn execute(args: Args, home: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let a = args.words
+    let n = a.len()
+    let op = a.get_cloned(0) ?? "help"
+    let sub = a.get_cloned(1) ?? ""
+    if op == "help" {
+        std.sys.Stdio.write_out(usage())?
+        return 0
+    }
+    if (args.drafts || args.micro) && op != "list" && op != "search" { return problem(usage()) }
+    let path = std.path.join(home, "config.json")
+    if op == "init" && n == 1 {
+        std.sys.Fs.make_dir_all(home)?
+        if !std.sys.Fs.exists(path)? {
+            save_config(path, Config { active: "", sites: [] })?
+        }
+        std.sys.Stdio.write_out("Configuration: $path\n")?
+        return 0
+    }
+    let .Some(cfg) = load_config(path) else { return problem("Missing or invalid $path. Run skjald init or check the JSON.") }
+    if op == "media" && n <= 2 {
+        let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site first.") }
+        let lib = Library { photos: media_library(site)?, query: sub.clone() }
+        search_media(mut lib)
+        for i in lib.matches {
+            let photo = lib.photos[i]
+            std.sys.Stdio.write_out("${photo.origin}\t${photo.size}\t${printable(photo.path)}\n")?
+        }
+        return 0
+    }
+    if op == "site" {
+        if sub == "list" && n == 2 {
+            for site in cfg.sites {
+                let mark = if cfg.active == site.name { "*" } else { " " }
+                std.sys.Stdio.write_out("$mark ${site.name}  ${site.root}\n")?
+            }
+            return 0
+        }
+        if sub == "add" && n >= 4 && n <= 6 {
+            let articles = a.get_cloned(4) ?? std.path.join(a[3], "content/blog")
+            let micro = a.get_cloned(5) ?? ""
+            let site = Site { name: a[2].clone(), root: a[3].clone(), articles: move articles, micro: move micro }
+            if !valid_site(site) || lookup(cfg, site.name).is_some() { return problem("Use a unique name and distinct absolute content paths.") }
+            for dir in [site.root.clone(), site.articles.clone(), site.micro.clone()] {
+                if !dir.is_empty() && (try std.sys.Fs.list(dir)).is_err() { return problem("Cannot read directory: $dir") }
+            }
+            if cfg.sites.is_empty() { cfg.active = site.name.clone() }
+            cfg.sites.push(move site)
+        } else if sub == "use" && n == 3 {
+            if lookup(cfg, a[2]).is_none() { return problem("Unknown site: ${a[2]}") }
+            cfg.active = a[2].clone()
+        } else { return problem(usage()) }
+        save_config(path, cfg)?
+        std.sys.Stdio.write_out("Active site: ${cfg.active}\n")?
+        return 0
+    }
+    if !((n == 1 && (op == "status" || op == "doctor" || op == "list")) ||
+        (op == "search" && n == 2 && !sub.is_empty())) { return problem(usage()) }
+    let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site with skjald site add.") }
+    let .Ok(posts) = try collect(site, sub, args.micro) else { return problem("Cannot read content for ${site.name}. Check $path.") }
+    inspect_posts(home, site, mut posts)
+    if op == "list" || op == "search" {
+        for p in posts {
+            if args.drafts && !p.draft { continue }
+            let kind = if p.micro { "micro" } else { "article" }
+            let flag = if !p.issue.is_empty() { "!" } else if p.draft { "draft" } else { "-" }
+            std.sys.Stdio.write_out("$kind\t$flag\t${printable(p.date)}\t${printable(p.title)}\t${printable(p.path)}\n")?
+        }
+        return 0
+    }
+    let t = summary(posts)
+    if op == "doctor" {
+        for p in posts {
+            if !p.issue.is_empty() { std.sys.Stdio.write_out("! ${p.issue}: ${printable(p.path)}\n")? }
+        }
+    }
+    let hugo = tool(["hugo", "version"])
+    let git = tool(["git", "--version"])
+    let branch = tool(["git", "-C", site.root.clone(), "rev-parse", "--abbrev-ref", "HEAD"])
+    std.sys.Stdio.write_out("Site: ${site.name}\nRoot: ${site.root}\nHugo: $hugo\nGit: $git\nBranch: $branch\nArticles: ${t.articles}\nMicroposts: ${t.micro}\nDrafts: ${t.drafts}\nWarnings: ${t.issues}\n")?
+    if op == "doctor" {
+        for post in posts {
+            if !post.issue.is_empty() && severity(post.issue) != "Info" { return 1 }
+        }
+        if hugo == "unavailable" || git == "unavailable" || branch == "unavailable" { return 1 }
+    }
+    0
+}
+
+pub fn sync_command(home: str, site: Site, args: Args) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let listing = args.words[0] == "source"
+    let name = args.words.get_cloned(1) ?? ""
+    if args.words.len() > 2 || (listing && (name != "list" || args.apply)) ||
+        (args.apply && (args.dry_run || name.is_empty())) { return problem(usage()) }
+    if site.source == "hugo" { return problem("Configure source and notes in config.json to import from another folder.") }
+    let .Ok(notes) = try sync_notes(home, site) else { return problem("Cannot open notes: ${site.notes}") }
+    if listing || name.is_empty() {
+        std.sys.Stdio.write_out("${site.source} · ${notes.len()} notes · preview only\n")?
+        for note in notes {
+            let mark = note_status(note)
+            std.sys.Stdio.write_out("$mark\t${printable(note.name)}\n")?
+        }
+        return 0
+    }
+    for note in notes {
+        if note.name != name { continue }
+        let mode: SyncMode = if args.link { .Link } else if args.reverse { .Reverse } else { .Forward }
+        let plan = compare_note(home, site, note, mode)
+        for line in comparison_lines(plan, note, args.reverse) {
+            std.sys.Stdio.write_out("${printable(line)}\n")?
+        }
+        if !plan.error.is_empty() { return problem(printable(plan.error)) }
+        if plan.status == "clean" { return 0 }
+        if !args.apply {
+            let flags = if args.link { "--link " } else if args.reverse { "--reverse " } else { "" }
+            let token = if note.exists { " --approve ${plan.token}" } else { "" }
+            std.sys.Stdio.write_out("Preview only. Repeat with ${flags}--apply$token\n")?
+            return 0
+        }
+        if (note.exists && args.approve != .Some(plan.token.clone())) || (!note.exists && args.approve.is_some()) {
+            return problem("Missing or stale approval. Preview this note again.")
+        }
+        let .Ok(result) = try apply_sync(home, site, note, mode, plan) else { return problem("Sync failed. Check files, backups and permissions.") }
+        if !result.error.is_empty() { return problem(printable(result.error)) }
+        if args.link {
+            std.sys.Stdio.write_out("Baseline saved. Both files unchanged.\n")?
+            return 0
+        }
+        if note.exists { std.sys.Stdio.write_out("Backup: $home/backups/${plan.token}.md\n")? }
+        std.sys.Stdio.write_out(if args.reverse { "Source updated.\n" } else { "Imported as draft.\n" })?
+        return 0
+    }
+    problem("Note not found. Use skjald source list.")
+}
+
+pub fn dispatch(args: Args, home: str) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let op = args.words.get_cloned(0) ?? ""
+    if op == "fix" || op == "warnings" || op == "schedule" || op == "stats" {
+        let .Some(cfg) = load_config(std.path.join(home, "config.json")) else { return problem("Check config.json.") }
+        let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site first.") }
+        if op == "schedule" { return schedule_command(home, site, args)? }
+        if op == "stats" { return stats_command(site, args)? }
+        return repair_command(home, site, args)?
+    }
+    if args.all || args.history || args.undo || args.ignore { return problem("Use repair options with fix.") }
+    let creating = op == "new" || op == "micro"
+    let syncing = op == "sync" || op == "source"
+    if (args.reverse && args.link) || ((args.link || args.reverse || args.approve.is_some()) && (op != "sync" || args.words.len() != 2 || (args.approve.is_some() && !args.apply))) {
+        return problem(usage())
+    }
+    let delivery = op == "deploy" || op == "publish"
+    let operation = delivery || op == "build" || op == "preview" || op == "history"
+    if !syncing && args.apply { return problem("Use --apply with sync.") }
+    if !syncing && !delivery && args.dry_run { return problem("Use --dry-run with sync, publish or deploy.") }
+    if !creating && (args.edit || args.image.is_some() || args.slug.is_some() || args.tags.is_some() || args.categories.is_some() ||
+        args.description.is_some() || args.publish.is_some() || args.expires.is_some()) {
+        return problem("Draft options require new or micro.")
+    }
+    if !creating && op != "edit" && !syncing && !operation { return execute(args, home)? }
+    let count: u64 = if operation { 1 } else { 2 }
+    if (!syncing && args.words.len() != count) || args.drafts || args.micro { return problem(usage()) }
+    let .Some(cfg) = load_config(std.path.join(home, "config.json")) else { return problem("Check config.json or run skjald init.") }
+    let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site with skjald site add.") }
+    if syncing { return sync_command(home, site, args)? }
+    if op == "history" { return show_history(home, site)? }
+    if op == "preview" { return preview_site(site) }
+    if operation {
+        if delivery && !args.dry_run && (!std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
+            return problem("Live publishing requires an interactive terminal. Use --dry-run to review.")
+        }
+        return release(site, home, op, args.dry_run)?
+    }
+    let result = if creating {
+        let draft = Draft {
+            micro: op == "micro", text: args.words[1].clone(), slug: args.slug.clone() ?? "",
+            description: args.description.clone() ?? "", tags: args.tags.clone() ?? "", categories: args.categories.clone() ?? "",
+            publish: args.publish.clone() ?? "", expires: args.expires.clone() ?? "",
+            image: args.image.clone() ?? "",
+        }
+        create_draft(site, draft)
+    } else {
+        find_post(collect(site, "", false)?, args.words[1])
+    }
+    if !result.error.is_empty() { return problem(result.error) }
+    if creating { std.sys.Stdio.write_out("Draft created: ${printable(result.path)}\n")? }
+    if (args.edit || !creating) && !open_editor(site, result.path) {
+        return problem("Editor failed. Check your editor settings. File: ${printable(result.path)}")
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let argv = std.os.args()
+    if argv.contains("--help") || argv.contains("-h") || argv.contains("--version") {
+        let text = if argv.contains("--version") { "skjald $VERSION\n" } else { usage() }
+        std.sys.Stdio.write_out(text) ?? return 1
+        return 0
+    }
+    let home = std.sys.Env.var("SKJALD_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".config/skjald")
+    if !home.starts_with("/") { return problem("Set SKJALD_HOME to an absolute path.") }
+    if argv.is_empty() && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {
+        provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks } {
+            return dashboard(home)
+        }
+    }
+    try {
+        let args = cli.parse<Args>(argv)?
+        dispatch(args, home)?
+    } catch {
+        std.sys.IoError { .. } => problem("I/O error. Check permissions and configuration in $home."),
+        err => cli.report(err),
+    }
+}

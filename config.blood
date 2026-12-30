@@ -1,0 +1,77 @@
+namespace skjald
+
+@derive(std.Json)
+pub struct Publishing {
+    branch: str = "",
+    commit: bool = false,
+    push: bool = false,
+    remote: str = "origin",
+    method: str = "none",
+    target: str = "",
+    port: u64 = 22,
+    delete: bool = false,
+    script: Vec<str> = [],
+    required: Vec<str> = ["index.html"],
+    preview_port: u64 = 1313,
+    layout_dir: str = "",
+}
+
+@derive(std.Json)
+pub struct Site {
+    name: str,
+    root: str,
+    articles: str,
+    micro: str,
+    editor: Vec<str> = [],
+    author: str = "",
+    image: str = "",
+    timezone: str = "Europe/Copenhagen",
+    source: str = "hugo",
+    notes: str = "",
+    assets: str = "",
+    image_format: str = "webp",
+    image_width: u64 = 2048,
+    image_quality: u64 = 85,
+    publishing: Publishing = Publishing {},
+}
+
+@derive(std.Json)
+pub struct Config {
+    active: str,
+    sites: Vec<Site>,
+}
+
+pub fn lookup(cfg: Config, name: str) -> Option<Site> {
+    for site in cfg.sites {
+        if site.name == name { return .Some(site.clone()) }
+    }
+    .None
+}
+
+pub fn valid_site(site: Site) -> bool {
+    if site.source != "hugo" && site.source != "markdown" && site.source != "obsidian" { return false }
+    if site.source != "hugo" && !site.notes.starts_with("/") { return false }
+    if !site.assets.is_empty() && !site.assets.starts_with("/") { return false }
+    if site.image_format != "webp" && site.image_format != "original" { return false }
+    if site.image_width < 1 || site.image_width > 16384 || site.image_quality < 1 || site.image_quality > 100 { return false }
+    !site.name.trim().is_empty() && site.root.starts_with("/") &&
+        site.articles.starts_with("/") &&
+        (site.micro.is_empty() || (site.micro.starts_with("/") && site.articles != site.micro))
+}
+
+pub fn load_config(path: str) -> Option<Config> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let cfg = std.json.decode<Config>(text) ?? return .None
+    let names: Set<str> = Set.new()
+    for site in cfg.sites {
+        if !valid_site(site) || !names.insert(site.name.clone()) { return .None }
+    }
+    if !names.contains(cfg.active) && !(cfg.sites.is_empty() && cfg.active.is_empty()) {
+        return .None
+    }
+    .Some(move cfg)
+}
+
+pub fn save_config(path: str, cfg: Config) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic(path, std.json.encode_pretty(cfg))?
+}

@@ -1,0 +1,121 @@
+namespace skjald
+
+priv fn create_at(site: Site, d: Draft, zone: time.TimeZone, now: std.time.Timestamp) -> Outcome
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_bundle(draft_plan(site, d, zone, now)?)?
+}
+
+priv fn example_site() -> Site {
+    Site { name: "example", root: "/web", articles: "/blog", micro: "/micro", author: "Test Author" }
+}
+
+test "Danish slugs cannot escape the content directory" {
+    assert slugify("../Æbler, øl og Å! //") == "aebler-oel-og-aa"
+    assert slugify("..////..") == ""
+    assert slugify("A   B----C") == "a-b-c"
+}
+
+test "article creation preserves existing files and quotes metadata" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/blog")?
+        let d = Draft { micro: false, text: "Æble: \"Blå\"", tags: " A, B,A", description: "X\ndraft: false" }
+        let now = std.time.parse_rfc3339("2026-03-29T01:00:00Z")?
+        let zone = time.TimeZone.fixed(7200, "CEST")
+        let result = create_at(example_site(), d, zone, now)?
+        assert result.path == "/blog/aeble-blaa/index.md"
+        let source = std.sys.Fs.read_text(result.path)?
+        assert source.contains("tags: [\"A\",\"B\"]")
+        let post = Post { path: result.path.clone(), micro: false }
+        metadata(source, mut post)
+        assert post.title == d.text
+        assert post.date == "2026-03-29T03:00:00+02:00"
+        assert post.draft
+        std.sys.write_text(result.path, "user edits")?
+        assert !create_at(example_site(), d, zone, now)?.error.is_empty()
+        assert std.sys.Fs.read_text(result.path)? == "user edits"
+        std.sys.write_text("/blog/taken.md", "old")?
+        let other = Draft { micro: false, text: "Taken" }
+        assert !create_at(example_site(), other, zone, now)?.error.is_empty()
+        assert !std.sys.Fs.exists("/blog/taken")?
+    }
+}
+
+test "micropost numbering, expiry and timestamp collisions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/micro/old")?
+        std.sys.write_text("/micro/old/index.md", "---\ntitle: \"Korte noter #11\"\n---\n")?
+        std.sys.write_text("/micro/example.md", "---\ntitle: \"Microposts #8\"\n---\n")?
+        let d = Draft { micro: true, text: "En kort besked", expires: "7d" }
+        let now = std.time.parse_rfc3339("2026-12-28T11:05:07Z")?
+        let zone = time.TimeZone.fixed(3600, "CET")
+        let result = create_at(example_site(), d, zone, now)?
+        assert result.path == "/micro/2026-12-28-120507.md"
+        let source = std.sys.Fs.read_text(result.path)?
+        assert source.contains("Microposts #12")
+        assert source.contains("draft: true")
+        assert source.contains("expiryDate: 2027-01-04T12:05:07+01:00")
+        assert source.ends_with("\n\nEn kort besked\n")
+        assert !create_at(example_site(), d, zone, now)?.error.is_empty()
+        assert std.sys.Fs.read_text(result.path)? == source
+    }
+}
+
+test "invalid dates and blank slugs leave no files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/blog")?
+        let now = std.time.parse_rfc3339("2026-06-01T10:00:00Z")?
+        for draft in [
+            Draft { micro: false, text: "..." },
+            Draft { micro: false, text: "Date", publish: "tomorrow" },
+            Draft { micro: false, text: "Expiry", expires: "0d" },
+            Draft { micro: false, text: "Order", publish: "2026-07-01T10:00:00Z", expires: "1d" },
+        ] {
+            assert !create_at(example_site(), draft, time.TimeZone.utc(), now)?.error.is_empty()
+        }
+        assert std.sys.Fs.list("/blog")?.is_empty()
+    }
+}
+
+test "editor arguments preserve spaces and avoid shell parsing" {
+    let path = "/blog/Title & $100.md"
+    let code = editor_args(["code"], "vim", path)
+    assert code[1] == "--wait"
+    assert code[2] == path
+    let custom = editor_args(["/my editor", "-f"], "", path)
+    assert custom[0] == "/my editor"
+    assert custom[2] == path
+    assert editor_args([], "nvim", path)[0] == "nvim"
+    assert editor_args(["obsidian"], "", path)[1].contains("%26")
+}
+
+test "edit requires a unique indexed post" {
+    let posts: Vec<Post> = [
+        Post { micro: false, path: "/blog/a/index.md", filename: "a", title: "Test" },
+        Post { micro: true, path: "/micro/b.md", filename: "b.md", title: "Test" },
+    ]
+    assert find_post(posts, "a").path == "/blog/a/index.md"
+    assert find_post(posts, "/micro/b.md").path == "/micro/b.md"
+    assert !find_post(posts, "Test").error.is_empty()
+    assert !find_post(posts, "/etc/hosts").error.is_empty()
+}
+
+test "legacy config gets default timezone" {
+    let site = std.json.decode<Site>(r#"{"name":"web","root":"/web","articles":"/blog","micro":""}"#)?
+    assert site.timezone == "Europe/Copenhagen"
+    assert site.editor.is_empty()
+}
+
+test "TOML and JSON front matter with custom fields and trailing Markdown" {
+    for text in [
+        "+++\ntitle = 'Året'\ndraft = true\ndate = 2026-03-29\n[theme]\ncolor = 'blue'\n+++\nBody",
+        "{\"title\":\"Året\",\"theme\":{\"color\":\"blue\"},\"draft\":true,\"date\":\"2026-03-29\"}\nBody",
+    ] {
+        let p = Post { path: "test.md", micro: false }
+        metadata(text, mut p)
+        assert p.issue == ""
+        assert p.title == "Året"
+        assert p.draft
+        assert p.date == "2026-03-29"
+        assert p.excerpt == "Body"
+    }
+}

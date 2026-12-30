@@ -1,0 +1,83 @@
+namespace skjald
+
+test "Danish title, nested metadata and CRLF" {
+    let post = Post { path: "index.md", micro: false }
+    metadata("---\r\ntitle: 'Æble: Ø og Å'\r\ndraft: true\r\ndate: 2026-03-29\r\ntags: [a, b]\r\n---\r\nbody", mut post)
+    assert post.issue == ""
+    assert post.title == "Æble: Ø og Å"
+    assert post.draft
+    assert post.date == "2026-03-29"
+    assert fold(post.title) == "æble: ø og å"
+}
+
+test "issues for missing or damaged headers" {
+    for text in ["", "body", "---\ntitle: missing end", "---\ntitle: [\n---\n", "---\ndraft: true\n---\n"] {
+        let p = Post { path: "x", micro: true }
+        metadata(text, mut p)
+        assert !p.issue.is_empty()
+    }
+}
+
+test "config round trip and invalid input" {
+    provide { std.sys.MemFs } {
+        let site = Site { name: "one", root: "/web", articles: "/articles", micro: "" }
+        let cfg = Config { active: "one", sites: [site.clone()] }
+        save_config("/config.json", cfg)?
+        let saved = load_config("/config.json")
+        assert saved.is_some()
+        if saved is .Some(value) {
+            assert lookup(value, "one").is_some()
+            assert lookup(value, "two").is_none()
+        }
+        std.sys.write_text("/config.json", "bad")?
+        assert load_config("/config.json").is_none()
+        save_config("/config.json", Config { active: "one", sites: [site.clone(), site.clone()] })?
+        assert load_config("/config.json").is_none()
+    }
+}
+
+test "bundles, single files, sections, filtering and read-only content" {
+    provide { std.sys.MemFs } {
+        let site = Site { name: "one", root: "/web", articles: "/blog", micro: "/micro" }
+        std.sys.Fs.make_dir_all("/blog/bundle")?
+        std.sys.Fs.make_dir_all("/micro")?
+        let text = "---\ntitle: Test\ncustom: 123\n---\nBlåbær"
+        for path in ["/blog/_index.md", "/blog/bundle/index.md", "/blog/bundle/resource.md", "/micro/1.md"] {
+            std.sys.write_text(path, text)?
+        }
+        std.sys.write_text("/blog/empty.md", "")?
+        assert collect(site, "", false)?.len() == 3
+        assert collect(site, "BLÅBÆR", false)?.len() == 2
+        assert collect(site, "bundle", false)?.len() == 1
+        assert collect(site, "", true)?.len() == 1
+        assert collect(site, "absent", false)?.is_empty()
+        assert std.sys.Fs.read_text("/blog/bundle/index.md")? == text
+    }
+}
+
+test "CLI filters combine" {
+    let args = cli.parse<Args>(["list", "--drafts", "--micro"])?
+    assert args.drafts && args.micro
+    assert args.words[0] == "list"
+}
+
+test "site registration, switching and non-destructive init" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/web/content/blog")?
+        let dir = "/cfg"
+        let init = cli.parse<Args>(["init"])?
+        let add = cli.parse<Args>(["site", "add", "first", "/web"])?
+        assert execute(init, dir)? == 0
+        assert execute(add, dir)? == 0
+        assert execute(add, dir)? == 1
+        assert execute(cli.parse<Args>(["site", "add", "second", "/web"])?, dir)? == 0
+        assert execute(cli.parse<Args>(["site", "use", "second"])?, dir)? == 0
+        assert execute(init, dir)? == 0
+        assert execute(cli.parse<Args>(["site", "list"])?, dir)? == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("* second  /web")
+    }
+}
+
+test "single-line terminal output" {
+    assert printable("Å\nB\tC") == "Å B C"
+}

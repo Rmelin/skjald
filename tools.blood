@@ -1,0 +1,9 @@
+namespace skjald
+
+// Keep external commands separate from content scanning. No shell expansion.
+pub fn tool(args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    let result = std.sys.Process.run(cmd) ?? return "unavailable"
+    result.stdout.trim()
+}

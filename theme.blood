@@ -1,0 +1,50 @@
+namespace skjald
+
+@derive(std.Json)
+pub struct Appearance {
+    theme: str,
+    icons: bool,
+}
+
+pub fn read_appearance(path: str) -> Option<Appearance> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let a = std.json.decode<Appearance>(text) ?? return .None
+    if a.theme != "latte" && a.theme != "mocha" && a.theme != "nord" { return .None }
+    .Some(move a)
+}
+
+@derive(Copy)
+pub struct Palette {
+    base: ui.tokens.PackedColor,
+    panel: ui.tokens.PackedColor,
+    edge: ui.tokens.PackedColor,
+    text: ui.tokens.PackedColor,
+    muted: ui.tokens.PackedColor,
+    accent: ui.tokens.PackedColor,
+    blue: ui.tokens.PackedColor,
+    green: ui.tokens.PackedColor,
+    yellow: ui.tokens.PackedColor,
+    red: ui.tokens.PackedColor,
+}
+
+pub fn palette(name: str) -> Palette {
+    if name == "latte" {
+        return Palette {
+            base: .hex(0xeff1f5), panel: .hex(0xe6e9ef), edge: .hex(0xbcc0cc),
+            text: .hex(0x4c4f69), muted: .hex(0x6c6f85), accent: .hex(0x8839ef),
+            blue: .hex(0x1e66f5), green: .hex(0x28782c), yellow: .hex(0xa56500), red: .hex(0xd20f39),
+        }
+    }
+    if name == "nord" {
+        return Palette {
+            base: .hex(0x2e3440), panel: .hex(0x3b4252), edge: .hex(0x4c566a),
+            text: .hex(0xeceff4), muted: .hex(0xd8dee9), accent: .hex(0x88c0d0),
+            blue: .hex(0x81a1c1), green: .hex(0xa3be8c), yellow: .hex(0xebcb8b), red: .hex(0xbf616a),
+        }
+    }
+    Palette {
+        base: .hex(0x1e1e2e), panel: .hex(0x313244), edge: .hex(0x45475a),
+        text: .hex(0xcdd6f4), muted: .hex(0xa6adc8), accent: .hex(0xcba6f7),
+        blue: .hex(0x89b4fa), green: .hex(0xa6e3a1), yellow: .hex(0xf9e2af), red: .hex(0xf38ba8),
+    }
+}

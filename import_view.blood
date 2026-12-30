@@ -1,0 +1,117 @@
+namespace skjald
+
+pub struct ImportView {
+    active: bool = false,
+    notes: Vec<Note> = [],
+    cursor: u64 = 0,
+    preview: Vec<str> = [],
+    scroll: u64 = 0,
+    confirm: bool = false,
+    request: bool = false,
+    message: str = "",
+    reverse: bool = false,
+    link: bool = false,
+    replacing: bool = false,
+    blocked: bool = false,
+}
+
+pub fn import_key(mut view: ImportView, code: u32) -> tui.Action {
+    let reviewing = !view.preview.is_empty()
+    view.message = ""
+    if code == terminal.KEY_ESCAPE || code == 'q' {
+        if reviewing {
+            view.preview.clear()
+            view.scroll = 0
+            view.reverse = false
+            view.link = false
+            view.replacing = false
+            view.blocked = false
+        } else {
+            return .Quit
+        }
+    } else if reviewing && view.replacing && (code == 'r' || code == 'l') {
+        view.reverse = code == 'r' && !view.reverse
+        view.link = code == 'l' && !view.link
+        view.request = true
+        view.scroll = 0
+        return .Quit
+    } else if reviewing && !view.blocked && ((!view.replacing && code == 'y') || (view.replacing && code == 'Y')) {
+        view.confirm = true
+        return .Quit
+    } else if !reviewing && code == terminal.KEY_ENTER && view.cursor < view.notes.len() {
+        view.request = true
+        return .Quit
+    } else if reviewing && code == 'g' { view.scroll = 0 }
+    else if reviewing && code == 'G' { view.scroll = view.preview.len() - 1 }
+    else if code == 'k' || code == terminal.KEY_UP {
+        if reviewing && view.scroll > 0 { view.scroll -= 1 }
+        if !reviewing && view.cursor > 0 { view.cursor -= 1 }
+    } else if code == 'j' || code == terminal.KEY_DOWN {
+        if reviewing && view.scroll + 1 < view.preview.len() { view.scroll += 1 }
+        if !reviewing && view.cursor + 1 < view.notes.len() { view.cursor += 1 }
+    }
+    .Redraw
+}
+
+pub fn draw_import(view: ImportView, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    let page = rows - 5
+    if !view.preview.is_empty() {
+        let label = if view.link { "Keep both · save baseline" } else if view.reverse { "Replace source from Hugo" } else if view.replacing { "Replace Hugo with draft" } else { "Import draft" }
+        line(mut v, " $label · ${view.scroll + 1}/${view.preview.len()}", p.yellow, p.base, true)
+        for i in view.scroll..std.num.min(view.preview.len(), view.scroll + page) {
+            line(mut v, " ${printable(view.preview[i])}", p.text, p.base, false)
+        }
+        return
+    }
+    line(mut v, " Sync notes · ${view.notes.len()}", p.accent, p.base, true)
+    let start = (view.cursor / page) * page
+    for i in start..std.num.min(view.notes.len(), start + page) {
+        let note = view.notes[i]
+        let mark = if note_status(note) == "new" { "new   " } else { note_status(note) }
+        choice(mut v, "$mark  ${printable(note.name)}", i == view.cursor, p)
+    }
+}
+
+pub fn import_session(home: str, site: Site, mut s: Screen) -> Outcome needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.os.ExitCleanup,
+    terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks
+} {
+    if site.source == "hugo" { return Outcome { error: "Set source and notes in config.json first." } }
+    let notes = sync_notes(home, site) ?? return Outcome { error: "Cannot read source directory." }
+    if notes.is_empty() { return Outcome { error: "No Markdown notes found." } }
+    s.importer = ImportView { active: true, notes: move notes }
+    s.focus = true
+    let plan = Comparison {}
+    loop {
+        if run_screen(mut s) != 0 { return Outcome { error: "Terminal unavailable." } }
+        if !s.importer.request && !s.importer.confirm { return Outcome {} }
+        s.importer.request = false
+        let mode: SyncMode = if s.importer.link { .Link } else if s.importer.reverse { .Reverse } else { .Forward }
+        if s.importer.confirm {
+            return apply_sync(home, site, s.importer.notes[s.importer.cursor], mode, plan) ??
+                Outcome { error: "Sync failed. Check files, backups and permissions." }
+        }
+        let item = s.importer.notes[s.importer.cursor].clone()
+        plan = compare_note(home, site, item, mode)
+        if !plan.error.is_empty() && plan.source.is_empty() {
+            s.importer.preview.clear()
+            s.importer.reverse = false
+            s.importer.link = false
+            s.importer.message = plan.error.clone()
+            continue
+        }
+        s.importer.replacing = item.exists
+        s.importer.blocked = !plan.error.is_empty() || plan.status == "clean"
+        let lines: Vec<str> = []
+        for line in comparison_lines(plan, item, s.importer.reverse) {
+            let start: u64 = 0
+            while line.len() - start > 40 {
+                let end = line.floor_char_boundary(start + 40)
+                lines.push(line[start..end].clone())
+                start = end
+            }
+            lines.push(line[start..].clone())
+        }
+        s.importer.preview = move lines
+    }
+}

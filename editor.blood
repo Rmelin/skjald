@@ -1,0 +1,52 @@
+namespace skjald
+
+pub fn editor_args(configured: Vec<str>, fallback: str, path: str) -> Vec<str> {
+    let args = configured.clone()
+    if args.is_empty() {
+        for word in fallback.split(" ") {
+            if !word.is_empty() { args.push(word.clone()) }
+        }
+    }
+    if args.is_empty() { args.push("nvim") }
+    if args.len() == 1 {
+        let opener = if std.os.target() is .MacOs { "open" } else { "xdg-open" }
+        if args[0] == "obsidian" {
+            let uri = "obsidian://open?path="
+            std.enc.push_percent(mut uri, path, .Component)
+            return [opener, move uri]
+        }
+        if args[0] == "system" {
+            return [opener, path.clone()]
+        }
+        if args[0] == "code" { args.push("--wait") }
+    }
+    args.push(path.clone())
+    args
+}
+
+pub fn open_editor(site: Site, path: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let info = std.sys.Fs.lstat(path) ?? return false
+    if info.kind != .File || !path.starts_with("/") { return false }
+    let fallback = std.sys.Env.var("VISUAL") ?? std.sys.Env.var("EDITOR") ?? "nvim"
+    let args = editor_args(site.editor, fallback, path)
+    let cmd = std.sys.argv_command(args)
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }
+    let child = std.sys.spawn_io(cmd, opts) ?? return false
+    let status = std.sys.IoChild.wait(move child) ?? return false
+    status == std.sys.Exit.Code { code: 0 }
+}
+
+pub fn find_post(posts: Vec<Post>, target: str) -> Outcome {
+    let path = ""
+    for p in posts {
+        if p.path == target { return Outcome { path: p.path.clone() } }
+        if !target.is_empty() && (p.filename == target || p.title == target) {
+            if !path.is_empty() { return Outcome { error: "Ambiguous post. Use its absolute path from skjald list." } }
+            path = p.path.clone()
+        }
+    }
+    if path.is_empty() { return Outcome { error: "Post not found. Use a title, bundle name or path from skjald list." } }
+    Outcome { path: move path }
+}
