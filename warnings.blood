@@ -30,10 +30,14 @@ priv fn missing_leaf(dir: str, ref: str) -> bool needs { std.sys.Fs } {
     !(std.sys.Fs.exists(std.path.join(dir, name)) ?? true)
 }
 
-pub fn missing_photo(dir: str, cover: str, text: str) -> str needs { std.sys.Fs } {
+pub fn photo_matcher() -> Option<regex.Matcher> {
+    try regex.Matcher.compile(r"`[^`]*`|!\[[^\]]*\]\(([^()]|\([^()]*\))+\)", .{})
+}
+
+pub fn check_photos(dir: str, cover: str, text: str, compiled: Option<regex.Matcher>) -> str needs { std.sys.Fs } {
     if missing_leaf(dir, cover) { return cover.clone() }
     if !text.contains("![") { return "" }
-    let matcher = regex.Matcher.compile(r"`[^`]*`|!\[[^\]]*\]\(([^()]|\([^()]*\))+\)", .{}) ?? return ""
+    let .Some(matcher) = compiled else { return "" }
     let fence = ""
     for line in text.lines() {
         let trimmed = line.trim()

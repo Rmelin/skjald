@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">skjald — raven and quill</title>
+  <path fill="#e2eaf7" fill-rule="evenodd" d="
+    M40 119C56 60 91 23 146 23C169 23 188 33 200 51
+    C226 58 242 75 242 103C224 89 202 84 179 84
+    L221 101L172 98C183 132 166 171 129 202
+    L134 175L81 222L108 169C131 151 145 119 146 78
+    C105 75 67 90 40 119Z
+    M137 51L178 57C164 72 149 68 137 51Z"/>
+  <path fill="#4adac4" d="
+    M15 236Q46 158 112 109Q68 131 31 182
+    C35 134 77 91 135 89
+    C134 107 130 122 123 135L91 148L115 147
+    C98 170 76 181 49 185L15 236Z"/>
+</svg>

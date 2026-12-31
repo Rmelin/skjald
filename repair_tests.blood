@@ -49,10 +49,11 @@ test "missing local photo detection ignores external links and Markdown examples
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/blog")?
         let body = "![url](https://example.org/a.jpg)\n`![demo](a.jpg)`\n```\n![example](b.jpg)\n```"
-        assert missing_photo("/blog", "/images/site.png", body).is_empty()
-        assert missing_photo("/blog", "", "$body\n![Alt](leaf.jpg \"Title\")") == "leaf.jpg"
+        let matcher = photo_matcher()
+        assert check_photos("/blog", "/images/site.png", body, matcher).is_empty()
+        assert check_photos("/blog", "", "$body\n![Alt](leaf.jpg \"Title\")", matcher) == "leaf.jpg"
         std.sys.write_text("/blog/leaf.jpg", "ok")?
-        assert missing_photo("/blog", "leaf.jpg", "").is_empty()
+        assert check_photos("/blog", "leaf.jpg", "", matcher).is_empty()
     }
 }
 

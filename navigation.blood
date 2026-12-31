@@ -1,14 +1,26 @@
 namespace skjald
 
 pub struct Screen {
+    active_site: Option<Site> = .None,
+    tax: Taxonomies = Taxonomies {},
+    catalog: Catalog = Catalog {},
     name: str,
     branch: str,
     git: str,
     sites: Vec<str>,
     posts: Vec<Post>,
     totals: Totals,
-    labels: Vec<str> = ["Dashboard", "Articles", "Microposts", "Drafts", "Warnings", "Sites", "Settings", "Deployments", "Calendar", "Media", "Statistics"],
+    labels: Vec<str> = ["Dashboard", "Articles", "Microposts", "Drafts", "Warnings", "Sites", "Settings", "Deployments", "Calendar", "Media", "Statistics", "Categories"],
     stats: Stats = Stats {},
+    setup: Setup = Setup {},
+    commands: Commands = Commands {},
+    meta: MetadataEdit = MetadataEdit {},
+    trash: TrashReview = TrashReview {},
+    overview: Overview = Overview {},
+    recent: bool = false,
+    modified: Vec<u64> = [],
+    stars: Vec<str> = [],
+    only_stars: bool = false,
     has_micro: bool = true,
     article_fields: Vec<DraftField> = [],
     micro_fields: Vec<DraftField> = [],
@@ -22,6 +34,8 @@ pub struct Screen {
     cursor: u64 = 0,
     visible: Vec<u64> = [],
     detail: bool = false,
+    reader: Reader = Reader {},
+    post_info: bool = false,
     help: bool = false,
     typing: bool = false,
     query: str = "",
@@ -44,6 +58,8 @@ pub struct Screen {
 }
 
 pub fn filter_posts(mut s: Screen) {
+    s.reader = Reader {}
+    s.post_info = false
     s.visible.clear()
     s.cursor = 0
     s.detail = false
@@ -53,24 +69,41 @@ pub fn filter_posts(mut s: Screen) {
         }
         return
     }
-    let needle = fold(s.query)
+    let needle = post_filter(s.query)
+    let pinned: Vec<u64> = []
     for i in 0..s.posts.len() {
-        let p = s.posts[i]
+        let index = if s.recent && s.section == 0 && s.modified.len() == s.posts.len() { s.modified[i] } else { i }
+        let p = s.posts[index]
         let include = match s.section {
-            0 => true,
+            0 => !s.only_stars || p.starred,
             1 => !p.micro,
             2 => p.micro,
             3 => p.draft,
             4 => !p.issue.is_empty(),
             _ => false,
         }
-        if include && (needle.is_empty() || p.search_text.contains(needle)) {
-            s.visible.push(i)
+        if include && (s.query.is_empty() || matches_post(p, needle)) {
+            if s.section == 0 && !s.recent && p.starred { pinned.push(index) }
+            else { s.visible.push(index) }
         }
+    }
+    if !pinned.is_empty() {
+        for i in s.visible { pinned.push(i) }
+        s.visible = move pinned
     }
 }
 
+pub fn menu_sections(s: Screen) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in [0u64, 1, 2, 3, 11, 4, 5, 6, 7, 8, 9, 10] {
+        if (i == 2 && !s.has_micro) || (i == 11 && !s.tax.categories) { continue }
+        order.push(i)
+    }
+    order
+}
+
 pub fn change_section(mut s: Screen, index: u64) {
+    s.only_stars = false
     s.section = index
     s.query = ""
     filter_posts(mut s)
@@ -83,7 +116,7 @@ pub fn change_section(mut s: Screen, index: u64) {
 
 pub fn row_count(s: Screen) -> u64 {
     if s.section == 5 { return s.sites.len() }
-    if s.section == 6 { return 2 }
+    if s.section == 6 { return 4 }
     if s.section == 7 { return s.records.len() }
     if s.section == 10 { return s.stats.months.len() + s.stats.upcoming.len() }
     s.visible.len()
@@ -91,7 +124,29 @@ pub fn row_count(s: Screen) -> u64 {
 
 pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
     let .Key { code, kind, mods, .. } = ev else { return .None }
+    if s.catalog.active {
+        if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+        return catalog_key(mut s, code)
+    }
+    if !s.trash.token.is_empty() {
+        if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+        return trash_key(mut s, code, kind)
+    }
+    if s.overview.active && kind != terminal.KEY_RELEASE {
+        if (mods & terminal.MOD_CTRL) != 0 { return .None }
+        return overview_key(mut s, code, kind)
+    }
+    if s.meta.active && kind != terminal.KEY_RELEASE { return metadata_key(mut s.meta, code, kind, (mods & terminal.MOD_CTRL) != 0) }
+    if s.setup.active && kind != terminal.KEY_RELEASE { return setup_key(mut s.setup, code, kind, (mods & terminal.MOD_CTRL) != 0) }
+    if kind == terminal.KEY_PRESS && (code == 16 || ((mods & terminal.MOD_CTRL) != 0 && (code == 'p' || code == 'P'))) {
+        if s.setup.active || s.library.active || s.form.active || s.fixes.active || s.importer.active ||
+            s.typing || s.help || !s.cal.mode.is_empty() || !s.review.is_empty() { return .None }
+        s.commands = Commands { active: !s.commands.active }
+        if s.commands.active { find_commands(mut s) }
+        return .Redraw
+    }
     if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+    if s.commands.active { return command_key(mut s, code, kind) }
     s.notice = ""
     let enter = code == terminal.KEY_ENTER
     let esc = code == terminal.KEY_ESCAPE
@@ -130,12 +185,70 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
         }
         return .Redraw
     }
+    return dashboard_key(mut s, code)
+}
+
+pub fn dashboard_key(mut s: Screen, code: u32) -> tui.Action {
+    let enter = code == terminal.KEY_ENTER
+    let esc = code == terminal.KEY_ESCAPE
     if code == 'q' { return .Quit }
     if code == '?' || s.help {
         if code == '?' || esc || enter { s.help = !s.help }
         return .Redraw
     }
-    if code == 'T' {
+    if s.detail && s.cursor < s.visible.len() {
+        if code == terminal.KEY_TAB { s.post_info = !s.post_info
+            return .Redraw
+        }
+        if scroll_reading(mut s.reader, code) { s.post_info = false
+            return .Redraw
+        }
+    }
+    if code == terminal.KEY_PAGE_DOWN && s.cursor < s.visible.len() {
+        s.focus = true
+        s.detail = true
+        s.post_info = false
+        s.reader = Reader {}
+        return .Redraw
+    }
+    if code == 'c' || code == 'K' || (s.section == 11 && (enter || code == 'l' || code == terminal.KEY_RIGHT)) {
+        let tags = code == 'K'
+        if (tags && !s.tax.tags) || (!tags && !s.tax.categories) { s.notice = "Disabled for this site · E settings" }
+        else { s.catalog = catalog_for(s.posts, tags) }
+        return .Redraw
+    }
+    if code == 'O' || code == 'x' {
+        if s.cursor >= s.visible.len() || !s.focus {
+            s.notice = "Select a post with l or Enter first."
+            return .Redraw
+        }
+        s.operation = if code == 'O' { "reveal-post" } else { "review-trash" }
+        return .Quit
+    } else if code == 'B' || code == 'I' || code == 'Q' {
+        s.operation = if code == 'B' { "all-sites" } else if code == 'Q' { "quarantine-list" } else { "audit" }
+        return .Quit
+    } else if code == '*' && ((s.section == 5 && s.cursor < s.sites.len()) || s.cursor < s.visible.len()) {
+        s.operation = "star"
+        return .Quit
+    } else if code == 'z' {
+        let show = !s.only_stars
+        change_section(mut s, 0)
+        s.only_stars = show
+        s.focus = true
+        filter_posts(mut s)
+    } else if code == 'o' {
+        s.recent = s.section != 0 || !s.recent
+        if s.section != 0 { change_section(mut s, 0) }
+        s.focus = true
+        if s.recent && s.modified.len() != s.posts.len() {
+            s.operation = "modified-order"
+            return .Quit
+        }
+        filter_posts(mut s)
+    } else if code == 'A' || code == 'E' {
+        s.operation = if code == 'A' { "add-site" } else { "edit-site" }
+        return .Quit
+    } else if code == 'T' {
         change_section(mut s, 10)
         s.focus = true
     } else if s.section == 10 && s.focus && !s.stats.months.is_empty() &&
@@ -226,6 +339,9 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
         if code == 'm' && !s.has_micro { return .None }
         s.form = new_composer(s, code == 'm')
         if s.section == 8 { s.form.values[5] = "${s.cal.day} 09:00" }
+    } else if code == 'a' && s.cursor < s.visible.len() {
+        s.operation = "open-metadata"
+        return .Quit
     } else if code == 'e' {
         if s.focus && s.cursor < s.visible.len() {
             s.edit = true
@@ -244,11 +360,14 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
         s.detail = false
         s.typing = true
     } else if esc || code == 'h' || code == terminal.KEY_LEFT {
-        if s.detail { s.detail = false }
+        if s.detail { s.detail = false
+            s.reader = Reader {}
+        }
         else if esc && !s.query.is_empty() {
             s.query = ""
             filter_posts(mut s)
-        } else if s.focus { s.focus = false }
+        } else if s.only_stars { change_section(mut s, 0) }
+        else if s.focus { s.focus = false }
         else { change_section(mut s, 0) }
     } else if code == 'j' || code == terminal.KEY_DOWN || code == 'k' || code == terminal.KEY_UP {
         let down = code == 'j' || code == terminal.KEY_DOWN
@@ -256,11 +375,13 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
             if down && s.cursor + 1 < row_count(s) { s.cursor += 1 }
             if !down && s.cursor > 0 { s.cursor -= 1 }
         } else {
-            let index = s.section
-            if down && index + 1 < s.labels.len() { index += 1 }
-            if !down && index > 0 { index -= 1 }
-            if !s.has_micro && index == 2 { index = if down { 3 } else { 1 } }
-            change_section(mut s, index)
+            let order = menu_sections(s)
+            for i in 0..order.len() {
+                if order[i] != s.section { continue }
+                if down && i+1 < order.len() { change_section(mut s, order[i+1]) }
+                else if !down && i > 0 { change_section(mut s, order[i-1]) }
+                break
+            }
         }
     } else if enter || code == 'l' || code == terminal.KEY_RIGHT {
         if !s.focus { s.focus = true }
@@ -268,6 +389,10 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
             s.next_site = s.sites[s.cursor].clone()
             return .Quit
         } else if s.section == 6 {
+            if s.cursor >= 2 {
+                s.operation = if s.cursor == 2 { "edit-site" } else { "add-site" }
+                return .Quit
+            }
             s.changed = true
             if s.cursor == 0 {
                 s.theme = match s.theme {
@@ -276,7 +401,10 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
                     _ => "mocha",
                 }
             } else { s.icons = !s.icons }
-        } else if !s.visible.is_empty() || (s.section == 7 && !s.records.is_empty()) { s.detail = !s.detail }
+        } else if !s.visible.is_empty() || (s.section == 7 && !s.records.is_empty()) { s.detail = !s.detail
+            s.reader = Reader {}
+            s.post_info = false
+        }
     } else { return .None }
     .Redraw
 }

@@ -24,6 +24,10 @@ tmux, Git, Python 3 and rsync installed:
 
 ```sh
 python3 tests/preview.py
+python3 tests/setup.py
+python3 tests/workflow.py
+python3 tests/taxonomy.py
+python3 tests/quarantine.py
 python3 tests/kitty.py
 python3 tests/repairs.py
 python3 tests/schedule.py
@@ -40,6 +44,8 @@ Changes that replace content need tests for cancellation and intervening edits.
 - Include a regression test and mention the platforms and commands tested.
 - Run `git diff --cached --check` and inspect the staged files, including
   generated assets. Exclude site settings, vaults, build output and backups.
-- Use `python3 scripts/demo.py` for examples. To refresh the dashboard
-  capture after building, run `python3 -B scripts/capture.py` with tmux.
+- Use `python3 scripts/demo.py` for examples. After building, run
+  `python3 -B scripts/capture.py --gif` to refresh the four screenshots
+  and tour with tmux, rsvg-convert and ImageMagick. Omit `--gif` for SVG only.
+  Update `docs/version.svg` alongside the source version.
 - For security concerns, follow [SECURITY.md](SECURITY.md).

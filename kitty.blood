@@ -13,6 +13,7 @@ pub fn use_kitty(caps: terminal.Caps) -> bool needs { std.sys.Env } {
 }
 
 pub fn request_preview(mut s: Screen, cols: u64, rows: u64, requests: std.sync.Channel<str>) {
+    prepare_reader(mut s, cols, rows)
     let path = preview_path(s, cols, rows)
     if path == s.requested { return }
     s.requested = path.clone()
@@ -70,7 +71,7 @@ pub fn kitty_delete(id: u32) -> str {
 // The image must be placed after the text frame flush, on the same thread.
 pub fn kitty_screen(mut rt: tui.Runtime<u8>, mut s: Screen, cfg: tui.RunConfig, wake: terminal.WakeChannel,
     requests: std.sync.Channel<str>, results: std.sync.Channel<Thumbnail>) -> i32
-    needs { std.sys.Env, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let host = tui.open_host(cfg)
     if !host.is_tty() { return terminal.Host.close(move host) }
     let ws = host.size()
@@ -135,6 +136,16 @@ pub fn kitty_screen(mut rt: tui.Runtime<u8>, mut s: Screen, cfg: tui.RunConfig, 
                 }
             }
             let action = terminal_input(mut s, ev, rt.rx.view_of())
+            // Keep the alternate screen and input session alive for local reviews.
+            if action == .Quit && s.operation == "review-trash" {
+                if s.active_site is .Some(site) {
+                    s.trash = trash_review(site, s.posts[s.visible[s.cursor]])
+                    s.notice = s.trash.error.clone()
+                    s.operation = ""
+                    rt.mark_dirty()
+                    break
+                }
+            }
             if action == .Quit { quit = true
                 break
             }

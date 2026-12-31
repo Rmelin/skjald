@@ -39,6 +39,8 @@ pub fn fix_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
 pub fn draw_fixes(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let label = if s.operation == "fix-history" { "Repair history" } else if s.operation == "undo" { "Review undo" }
         else if s.operation == "schedule" { "Review schedule" }
+        else if s.operation == "metadata" { "Review metadata" }
+        else if s.operation == "taxonomy" { "Review ${s.catalog.mode} · ${counted(s.catalog.changes, "post")} · ${s.catalog.label}" }
         else if s.operation == "ignore" { "Ignore warning" } else { "Review fixes" }
     line(mut v, " $label · ${s.fixes.scroll + 1}/${s.fixes.lines.len()}", p.accent, p.panel, true)
     for i in s.fixes.scroll..std.num.min(s.fixes.lines.len(), s.fixes.scroll + rows - 5) {
@@ -87,10 +89,13 @@ pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
             s.library = Library {}
         }
     }
-    let plan = if action == "fix-history" { Repairs { rows: repair_history_rows(home, site) } }
+    let plan = if action == "metadata" { metadata_plan(s.meta) }
+        else if action == "taxonomy" { catalog_plan(s) }
+        else if action == "fix-history" { Repairs { rows: repair_history_rows(home, site) } }
         else if action == "schedule" { schedule_plan(site, s.posts[s.visible[s.cursor]], s.cal.mode, s.cal.input) }
         else { plan_repairs(home, site, s.posts, target, if action == "fix-all" { "fix" } else { action.clone() }, image) }
     if !plan.error.is_empty() { return plan.error.clone() }
+    if action == "taxonomy" { s.catalog.changes = plan.items.len() }
     let editable = action == "fix" && plan.items.len() == 1 && plan.items[0].reason.is_empty() && image.is_empty()
     loop {
         s.fixes = FixView { active: true, confirm: !plan.token.is_empty(), editable }
@@ -114,9 +119,16 @@ pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
             continue
         }
         if s.fixes.request != "apply" { return "" }
+        if action == "taxonomy" {
+            let cfg = load_config(std.path.join(home, "config.json")) ?? return "Cannot verify settings."
+            let current = lookup(cfg, cfg.active) ?? return "Cannot verify site."
+            if std.json.encode(current) != std.json.encode(site) { return "Site changed. Review again." }
+        }
         let err = apply_repairs(home, site, plan) ?? return "Repair stopped. Check history and backups."
         if !err.is_empty() { return err }
         if action == "schedule" { return "Schedule saved · rebuild and deploy manually when due" }
+        if action == "metadata" { return "Metadata saved · W then u to review undo" }
+        if action == "taxonomy" { return "Saved ${counted(plan.items.len(), "post")} · W then u to review undo" }
         return "Completed · L repair history"
     }
 }

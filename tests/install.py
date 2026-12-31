@@ -24,7 +24,8 @@ def check(base):
 
     assert cli("--version").strip() == f"skjald {version}"
     assert cli("--help").startswith(f"skjald {version} ")
-    assert f"skjald {version} " in (ROOT / "README.md").read_text()
+    assert f"Source: {version}" in (ROOT / "README.md").read_text()
+    assert f">{version}<" in (ROOT / "docs/version.svg").read_text()
     assert not home.exists()
     cli("init")
     assert home.stat().st_mode & 0o077 == 0
@@ -53,6 +54,8 @@ def check(base):
     cli("new", "Event", "--field", "category=OPEN DAY")
     text = (news / "event/index.md").read_text()
     assert 'group: "news"' in text and 'category: "OPEN DAY"' in text and 'draft: true' in text
+    result = cli("search", 'category:"Open Day" status:draft')
+    assert "Event" in result and "First article" not in result
     cli("new", "Travel", "--field", "category=a=b", "--field", "group=journal")
     text = (news / "travel/index.md").read_text()
     assert 'group: "journal"' in text and 'category: "a=b"' in text

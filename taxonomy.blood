@@ -1,0 +1,334 @@
+namespace skjald
+
+pub fn category_error(tax: Taxonomies, names: Vec<str>) -> str {
+    if !tax.categories && !names.is_empty() { return "Categories disabled for this site." }
+    if tax.required && names.is_empty() { return "A category is required." }
+    if !tax.multiple && names.len() > 1 { return "Only one category allowed. Use Replace." }
+    ""
+}
+
+pub fn next_field(index: u64, count: u64, tags: u64, tax: Taxonomies, step: u64) -> u64 {
+    let i = (index + step) % count
+    while (i == tags && !tax.tags) || (i == tags+1 && !tax.categories) { i = (i + step) % count }
+    i
+}
+
+pub struct Catalog {
+    active: bool = false,
+    tags: bool = false,
+    label: str = "Categories",
+    names: Vec<str> = [],
+    counts: Map<str, u64> = Map.new(),
+    missing: u64 = 0,
+    multiple: u64 = 0,
+    group: u64 = 0,
+    focus: bool = false,
+    matches: Vec<u64> = [],
+    cursor: u64 = 0,
+    selected: Set<u64> = Set.new(),
+    query: str = "",
+    searching: bool = false,
+    mode: str = "",
+    pick: u64 = 0,
+    chosen: Set<str> = Set.new(),
+    input: str = "",
+    typing: bool = false,
+    message: str = "",
+    changes: u64 = 0,
+}
+
+priv fn post_terms(post: Post, tags: bool) -> Vec<str> {
+    let names: Vec<str> = []
+    let source = if tags { post.tags.clone() } else { post.categories.clone() }
+    for name in source {
+        if !name.trim().is_empty() && !names.contains(name) { names.push(name.clone()) }
+    }
+    names
+}
+
+pub fn filter_catalog(mut c: Catalog, posts: Vec<Post>) {
+    c.cursor = 0
+    c.matches.clear()
+    let query = fold(c.query.trim())
+    for i in 0..posts.len() {
+        if !query.is_empty() && !posts[i].search_text.contains(query) { continue }
+        let names = post_terms(posts[i], c.tags)
+        if c.group == 0 || (c.group == 1 && names.is_empty()) || (c.group == 2 && names.len() > 1) ||
+            (c.group >= 3 && names.contains(c.names[c.group-3])) { c.matches.push(i) }
+    }
+}
+
+pub fn catalog_for(posts: Vec<Post>, tags: bool) -> Catalog {
+    let c = Catalog { active: true, tags }
+    if tags { c.label = "Tags" }
+    for post in posts {
+        let names = post_terms(post, tags)
+        if names.is_empty() { c.missing += 1 }
+        if names.len() > 1 { c.multiple += 1 }
+        for name in names {
+            let count = c.counts.lookup(name) ?? 0
+            if count == 0 { c.names.push(name.clone()) }
+            let _ = c.counts.insert(name.clone(), count+1)
+        }
+    }
+    c.names.sort_by_key { name => fold(name) }
+    filter_catalog(mut c, posts)
+    c
+}
+
+priv fn term_text(names: Vec<str>) -> str {
+    let text = ""
+    for name in names {
+        if !text.is_empty() { text.push(", ") }
+        text.push(name)
+    }
+    text
+}
+
+priv fn catalog_move(mut at: u64, code: u32, count: u64) {
+    if (code == 'j' || code == terminal.KEY_DOWN) && at+1 < count { at += 1 }
+    if (code == 'k' || code == terminal.KEY_UP) && at > 0 { at -= 1 }
+    if code == 'g' { at = 0 }
+    if code == 'G' && count > 0 { at = count-1 }
+}
+
+priv fn picker_key(mut c: Catalog, code: u32) -> bool {
+    if code == terminal.KEY_ESCAPE {
+        if c.typing && c.mode != "Rename / merge" { c.typing = false }
+        else { c.mode = ""
+            c.typing = false
+            c.chosen.clear()
+        }
+        c.input = ""
+    } else if c.typing {
+        if code != terminal.KEY_ENTER { input_key(mut c.input, code) }
+        else {
+            let name = c.input.trim()
+            if name.is_empty() || name.contains(",") || printable(name) != name {
+                c.message = "Enter one name without commas."
+            } else if c.mode == "Rename / merge" { return true }
+            else {
+                let _ = c.chosen.insert(name.clone())
+                c.input = ""
+                c.typing = false
+            }
+        }
+    } else if code == 'n' && (c.mode == "Add" || c.mode == "Replace") { c.typing = true }
+    else if code == ' ' && c.pick < c.names.len() {
+        let name = c.names[c.pick]
+        if !c.chosen.insert(name.clone()) { let _ = c.chosen.remove(name) }
+    } else if code == terminal.KEY_ENTER {
+        if c.chosen.is_empty() { c.message = "Space to choose a name first." }
+        else if c.mode == "Rename / merge" { c.typing = true }
+        else { return true }
+    } else { catalog_move(mut c.pick, code, c.names.len()) }
+    false
+}
+
+priv fn browse_catalog(mut c: Catalog, posts: Vec<Post>, tax: Taxonomies, code: u32) {
+    if c.searching {
+        if code == terminal.KEY_ESCAPE || code == terminal.KEY_ENTER {
+            c.searching = false
+            if code == terminal.KEY_ESCAPE { c.query = "" }
+        } else { input_key(mut c.query, code) }
+        filter_catalog(mut c, posts)
+    } else if code == terminal.KEY_ESCAPE {
+        if !c.query.is_empty() { c.query = ""
+            filter_catalog(mut c, posts)
+        } else if c.focus { c.focus = false } else { c.active = false }
+    } else if code == '/' { c.searching = true
+        c.focus = true
+    } else if code == terminal.KEY_TAB { c.focus = !c.focus }
+    else if code == 'l' || code == terminal.KEY_RIGHT || code == terminal.KEY_ENTER { c.focus = true }
+    else if code == 'h' || code == terminal.KEY_LEFT { c.focus = false }
+    else if code == ' ' && c.focus && c.cursor < c.matches.len() {
+        let index = c.matches[c.cursor]
+        if !c.selected.insert(index) { let _ = c.selected.remove(index) }
+    } else if code == 'A' {
+        for index in c.matches { let _ = c.selected.insert(index) }
+        c.focus = true
+    } else if code == '0' { c.selected.clear() }
+    else if code == 'm' {
+        c.mode = "Rename / merge"
+        c.pick = if c.group >= 3 { c.group-3 } else { 0 }
+        if c.group >= 3 { let _ = c.chosen.insert(c.names[c.pick].clone()) }
+    } else if code == 'a' || code == 'r' || code == 'p' || code == 'n' || (code == 'v' && c.tags && tax.categories) {
+        if c.selected.is_empty() { c.message = "Select posts with Space or A first."
+            return
+        }
+        c.mode = if code == 'r' { "Remove" } else if code == 'p' { "Replace" } else if code == 'v' { "Convert tags" } else { "Add" }
+        c.pick = 0
+        c.typing = code == 'n' || (c.names.is_empty() && (c.mode == "Add" || c.mode == "Replace"))
+    } else if c.focus { catalog_move(mut c.cursor, code, c.matches.len()) }
+    else {
+        catalog_move(mut c.group, code, c.names.len()+3)
+        filter_catalog(mut c, posts)
+    }
+}
+
+pub fn catalog_key(mut s: Screen, code: u32) -> tui.Action {
+    s.catalog.message = ""
+    if s.catalog.mode.is_empty() { browse_catalog(mut s.catalog, s.posts, s.tax, code) }
+    else if picker_key(mut s.catalog, code) {
+        s.operation = "taxonomy"
+        return .Quit
+    }
+    .Redraw
+}
+
+priv fn revised_terms(names: Vec<str>, c: Catalog) -> Vec<str> {
+    let out: Vec<str> = []
+    let matched = false
+    for name in names {
+        if c.chosen.contains(name) && c.mode != "Add" { matched = true }
+        else if c.mode != "Replace" { out.push(name.clone()) }
+    }
+    if c.mode == "Add" || c.mode == "Replace" {
+        for name in c.chosen.items() { if !out.contains(name) { out.push(name.clone()) } }
+    } else if c.mode == "Rename / merge" && matched && !out.contains(c.input.trim()) { out.push(c.input.trim()) }
+    out
+}
+
+test "taxonomy preserves case, counts each post once and filters missing or multiple values" {
+    let posts: Vec<Post> = [
+        Post { path: "one", micro: false, categories: ["Photo", "Photo", "Travel"] },
+        Post { path: "two", micro: true, categories: ["photo"] },
+        Post { path: "three", micro: false },
+    ]
+    let c = catalog_for(posts, false)
+    assert c.counts.lookup("Photo") == .Some(1) && c.counts.lookup("photo") == .Some(1)
+    assert c.multiple == 1 && c.missing == 1
+    c.group = 1
+    filter_catalog(mut c, posts)
+    assert c.matches == [2u64]
+    c.group = 2
+    filter_catalog(mut c, posts)
+    assert c.matches == [0u64]
+}
+
+test "taxonomy updates preserve other names and honor draft rules" {
+    let c = Catalog { mode: "Remove" }
+    let _ = c.chosen.insert("Art")
+    assert revised_terms(["Travel", "Art"], c) == ["Travel"]
+    c.mode = "Replace"
+    assert revised_terms(["Travel", "Art"], c) == ["Art"]
+    c.mode = "Rename / merge"
+    let _ = c.chosen.insert("Arts")
+    c.input = "Photo"
+    assert revised_terms(["Art", "Arts", "Photo"], c) == ["Photo"]
+    let tax = Taxonomies { tags: false, required: true, multiple: false }
+    assert !category_error(tax, []).is_empty() && !category_error(tax, ["A", "B"]).is_empty()
+    assert next_field(0, 8, 1, tax, 1) == 2 && next_field(4, 7, 3, tax, 6) == 2
+}
+
+pub fn catalog_plan(s: Screen) -> Repairs needs { std.sys.Fs } {
+    let c = s.catalog
+    let plan = Repairs {}
+    let seen: Set<str> = Set.new()
+    for i in 0..s.posts.len() {
+        if c.mode != "Rename / merge" && !c.selected.contains(i) { continue }
+        let post = s.posts[i]
+        let old = post_terms(post, c.tags)
+        let names = revised_terms(old, c)
+        if names == old { continue }
+        let path = post.path.clone()
+        if !seen.insert(path.clone()) { return Repairs { error: "Duplicate path: $path" } }
+        let raw = repair_read(path) ?? return Repairs { error: "Cannot read $path" }
+        let manual = "Review manually: $path"
+        let form = read_metadata(path, raw) ?? return Repairs { error: manual.clone() }
+        form.tax = s.tax.clone()
+        let index: u64 = if c.tags { 3 } else { 4 }
+        if fold("${post.filename}\n$raw") != post.search_text || terms(form.values[index]) != old {
+            return Repairs { error: "Changed or ambiguous metadata: $path" }
+        }
+        if terms(term_text(names)) != names { return Repairs { error: manual.clone() } }
+        form.values[index] = term_text(names)
+        if c.mode == "Convert tags" {
+            let categories = post_terms(post, false)
+            if terms(form.values[4]) != categories { return Repairs { error: manual.clone() } }
+            for name in old {
+                if c.chosen.contains(name) && !categories.contains(name) { categories.push(name.clone()) }
+            }
+            form.values[4] = term_text(categories)
+        }
+        if form.keys[4] == "category" && terms(form.values[4]).len() > 1 { return Repairs { error: "Single category field: $path" } }
+        let single = metadata_plan(form)
+        if !single.error.is_empty() { return Repairs { error: "${single.error} $path" } }
+        single.items[0].issue = "${c.mode} · ${post_label(post)}"
+        plan.items.push(single.items[0].clone())
+    }
+    if plan.items.is_empty() { return Repairs { error: "No changes." } }
+    repair_diff(mut plan)
+    plan
+}
+
+pub fn group_title(c: Catalog, i: u64, total: u64) -> str {
+    if i == 0 { return "All posts · $total" }
+    if i == 1 {
+        let label = if c.tags { "Untagged" } else { "Uncategorized" }
+        return "$label · ${c.missing}"
+    }
+    if i == 2 { return "Multiple · ${c.multiple}" }
+    let name = c.names[i-3]
+    "${printable(name)} · ${c.counts.lookup(name) ?? 0}"
+}
+
+pub fn draw_catalog(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
+    let c = s.catalog
+    let page = rows-5
+    let wide = cols >= 72
+    let heading = if c.mode.is_empty() { group_title(c, c.group, s.posts.len()) }
+        else if c.mode == "Rename / merge" { "Rename / merge · entire site" }
+        else if c.mode == "Convert tags" { "Convert tags · move to categories" } else { c.mode.clone() }
+    line(mut v, " ${c.label} · $heading", p.accent, p.panel, true)
+    if !c.mode.is_empty() {
+        let scope_label = if c.mode == "Rename / merge" { "All posts" } else { "${c.selected.len()} selected" }
+        line(mut v, " $scope_label · ${printable(term_text(c.chosen.items()))}", p.blue, p.base, false)
+        let start = c.pick / page * page
+        for i in start..std.num.min(c.names.len(), start+page) {
+            let mark = if c.chosen.contains(c.names[i]) { "[x]" } else { "[ ]" }
+            choice(mut v, "$mark ${printable(c.names[i])}", i == c.pick, p)
+        }
+        v.spacer(.Fill, .Fill)
+        let prompt = if c.mode == "Rename / merge" { "Target" } else { "New name" }
+        let hint = if c.typing { "$prompt: ${c.input}▏" }
+            else if c.mode == "Add" || c.mode == "Replace" { "Space toggle   n new   Enter review" }
+            else if c.mode == "Rename / merge" { "Space select sources   Enter set target" }
+            else { "Space toggle   Enter review" }
+        line(mut v, " $hint", p.accent, p.base, true)
+        line(mut v, " Esc cancel   ${c.message}", p.yellow, p.panel, false)
+        return
+    }
+    line(mut v, " ${c.selected.len()} selected · ${c.matches.len()} shown · ${printable(s.name)}", p.blue, p.base, false)
+    v.row(.{ width: .Fill, height: .Fill }) { mut v =>
+        if wide || !c.focus {
+            let width = if wide { 29u64 } else { cols }
+            v.col(.{ width: .Fixed { cells: width.to_u16() }, height: .Fill, clip: true }) { mut v =>
+                let start = c.group / page * page
+                for i in start..std.num.min(c.names.len()+3, start+page) {
+                    choice(mut v, group_title(c, i, s.posts.len()), i == c.group, p)
+                }
+            }
+        }
+        if wide || c.focus {
+            v.col(.{ width: .Fill, height: .Fill, clip: true }) { mut v =>
+                let start = c.cursor / page * page
+                for i in start..std.num.min(c.matches.len(), start+page) {
+                    let index = c.matches[i]
+                    let mark = if c.selected.contains(index) { "[x]" } else { "[ ]" }
+                    let names = term_text(post_terms(s.posts[index], c.tags))
+                    choice(mut v, "$mark ${post_label(s.posts[index])} · ${printable(names)}", c.focus && i == c.cursor, p)
+                }
+            }
+        }
+    }
+    let info = if !c.message.is_empty() { c.message.clone() }
+        else if c.searching { "Search: ${c.query}▏" }
+        else if !c.query.is_empty() { "Filter: ${c.query} · Esc clear" }
+        else if c.focus && c.cursor < c.matches.len() { printable(s.posts[c.matches[c.cursor]].path) }
+        else { "↑↓ filter   Tab posts   / search   Esc back" }
+    line(mut v, " $info", p.yellow, p.base, false)
+    line(mut v, " Space select   A all shown   0 clear   Tab switch   / search", p.muted, p.base, false)
+    let convert = if c.tags && s.tax.categories { "   v convert" } else { "" }
+    line(mut v, " a add   n new   r remove   p replace   m rename/merge$convert", p.accent, p.panel, true)
+}

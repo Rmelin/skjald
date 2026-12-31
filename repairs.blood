@@ -300,7 +300,21 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
         let valid = false
         for post in posts {
             if post.path != item.path { continue }
-            if item.action == "schedule" {
+            if item.action == "metadata" {
+                let candidate = Post { path: post.path.clone(), micro: post.micro }
+                metadata(item.after, mut candidate)
+                if !candidate.issue.is_empty() { return "Check metadata." }
+                if !candidate.slug.is_empty() && (candidate.slug != post.slug || (post.draft && !candidate.draft)) {
+                    for other in posts {
+                        if other.path == post.path || other.micro != post.micro { continue }
+                        let stem = std.text.strip_suffix(other.filename, ".md") ?? other.filename.clone()
+                        if fold(candidate.slug) == fold(other.slug) || fold(candidate.slug) == slugify(stem) {
+                            return "Slug is already in use."
+                        }
+                    }
+                }
+                valid = true
+            } else if item.action == "schedule" {
                 if item.deadline != 0 && std.sys.Clock.wall().ns >= item.deadline { return "Schedule time passed. Review again." }
                 if item.issue == "set" && (post.issue == "Duplicate draft slug" || post.issue == "Duplicate slug") { return "Duplicate slug." }
                 valid = true

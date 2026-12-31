@@ -1,0 +1,199 @@
+namespace skjald
+
+pub struct Overview {
+    active: bool = false,
+    sites: bool = false,
+    title: str = "",
+    summary: str = "",
+    lines: Vec<str> = [],
+    details: Vec<str> = [],
+    detail: bool = false,
+    cursor: u64 = 0,
+    files: Vec<AuditFile> = [],
+    stored: Vec<str> = [],
+    candidates: u64 = 0,
+    breakdown: Vec<str> = [],
+    space: str = "",
+    bin: bool = false,
+    question: str = "",
+    typed: str = "",
+    message: str = "",
+}
+
+pub fn counted(n: u64, noun: str) -> str {
+    if n == 1 { return "1 $noun" }
+    "$n ${noun}s"
+}
+
+priv fn site_row(name: str, totals: Totals, git: str, pinned: bool) -> str {
+    let label = if pinned { "★ $name" } else { "  $name" }
+    let cells = [label, "${totals.articles + totals.micro}", "${totals.drafts}", "${totals.issues}", git.clone()]
+    let widths = [30u64, 10, 10, 10]
+    let row = ""
+    for i in 0..cells.len() {
+        row.push(cells[i])
+        if i < widths.len() {
+            let n = std.text.char_count(cells[i])
+            row.push(" ")
+            while n + 1 < widths[i] { row.push(" ")
+                n += 1
+            }
+        }
+    }
+    row
+}
+
+pub fn all_sites(home: str, cfg: Config, s: Screen) -> Overview needs { std.sys.Fs, std.sys.Process } {
+    let view = Overview { active: true, sites: true, title: "All sites" }
+    let total = Totals {}
+    let skipped: u64 = 0
+    for name in s.sites {
+        let t = s.totals
+        let git = s.git.clone()
+        if name != s.name {
+            let site = lookup(cfg, name) ?? return Overview {}
+            let posts = collect(site, "", false) ?? {
+                skipped += 1
+                view.lines.push("  $name · unreadable")
+                view.details.push("$name · unreadable")
+                continue
+            }
+            inspect_posts(home, site, mut posts)
+            t = summary(posts)
+            git = dashboard_git(site.root).status.clone()
+        } else { view.cursor = view.lines.len() }
+        total.articles += t.articles
+        total.micro += t.micro
+        total.drafts += t.drafts
+        total.issues += t.issues
+        view.lines.push(site_row(name, t, git, s.stars.contains("site:$name")))
+        view.details.push("$name · ${counted(t.articles + t.micro, "post")} · ${counted(t.drafts, "draft")} · ${counted(t.issues, "warning")} · Git: $git")
+    }
+    view.summary = "${counted(s.sites.len(), "site")} · ${counted(total.articles + total.micro, "post")} · ${counted(total.drafts, "draft")} · ${counted(total.issues, "warning")}"
+    if skipped > 0 { view.summary.push(" · $skipped unreadable") }
+    view
+}
+
+pub fn overview_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
+    if !s.overview.sites {
+        let i = s.overview.cursor
+        let bin = s.overview.bin
+        if !s.overview.question.is_empty() {
+            if code == terminal.KEY_ESCAPE {
+                s.overview.question = ""
+                s.overview.typed = ""
+            } else if code == terminal.KEY_ENTER && kind == terminal.KEY_PRESS {
+                if s.overview.typed == s.overview.question {
+                    s.operation = "change-image"
+                    return .Quit
+                }
+            } else if s.overview.typed.len() < 24 || code == terminal.KEY_BACKSPACE {
+                input_key(mut s.overview.typed, code)
+            }
+            return .Redraw
+        }
+        s.overview.message = ""
+        if code == 'Q' && kind == terminal.KEY_PRESS {
+            s.operation = if bin { "audit" } else { "quarantine-list" }
+            return .Quit
+        }
+        if kind == terminal.KEY_PRESS && (code == 'x' || code == 'r' || code == 'D') {
+            if !bin && code == 'x' && i < s.overview.candidates { s.overview.question = "MOVE" }
+            else if bin && i < s.overview.files.len() && code == 'r' { s.overview.question = "RESTORE" }
+            else if bin && i < s.overview.files.len() && code == 'D' { s.overview.question = "DELETE" }
+            else { s.overview.message = "This action is unavailable for the selected row." }
+            return .Redraw
+        }
+    }
+    if code == terminal.KEY_ESCAPE && s.overview.detail { s.overview.detail = false }
+    else if code == terminal.KEY_ESCAPE || code == 'q' { s.overview = Overview {} }
+    else if code == ' ' || (code == terminal.KEY_ENTER && !s.overview.sites) { s.overview.detail = !s.overview.detail }
+    else if code == terminal.KEY_ENTER && kind == terminal.KEY_PRESS && s.overview.sites && s.overview.cursor < s.sites.len() {
+        s.next_site = s.sites[s.overview.cursor].clone()
+        return .Quit
+    } else if (code == 'j' || code == terminal.KEY_DOWN) && s.overview.cursor + 1 < s.overview.lines.len() {
+        s.overview.cursor += 1
+    } else if (code == 'k' || code == terminal.KEY_UP) && s.overview.cursor > 0 { s.overview.cursor -= 1 }
+    else if code == 'g' { s.overview.cursor = 0 }
+    else if code == 'G' && !s.overview.lines.is_empty() { s.overview.cursor = s.overview.lines.len() - 1 }
+    .Redraw
+}
+
+pub fn audit_preview(view: Overview) -> str {
+    if !view.detail || view.sites || view.cursor >= view.files.len() || !view.question.is_empty() { return "" }
+    if view.bin { return view.stored[view.cursor].clone() }
+    view.files[view.cursor].path.clone()
+}
+
+pub fn draw_audit(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
+    let view = s.overview
+    line(mut v, " ${view.title}", p.accent, p.panel, true)
+    if !view.question.is_empty() {
+        let file = view.files[view.cursor]
+        let action = if view.question == "DELETE" { "Permanent deletion · cannot undo" }
+            else if view.question == "RESTORE" { "Restore to original path · never overwrite" }
+            else { "Move to quarantine · dynamic references may still use this file" }
+        line(mut v, " $action", p.yellow, p.base, true)
+        line(mut v, " ${space_label(file.size)} · ${file.origin}", p.muted, p.base, false)
+        v.text(printable(file.path), .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
+        line(mut v, " Type ${view.question}: ${view.typed}▏", p.yellow, p.panel, true)
+        line(mut v, " Enter confirm   Esc cancel", p.muted, p.panel, false)
+        return
+    }
+    if view.detail && view.cursor < view.lines.len() {
+        let text = if view.cursor < view.files.len() { view.files[view.cursor].path.clone() } else { view.lines[view.cursor].clone() }
+        v.col(.{ width: .Fill, height: .Fixed { cells: 3 }, clip: true }) { mut v =>
+            v.text(printable(text), .{ width: .Fill, wrap: true, foreground: p.text })
+        }
+        if view.cursor < view.files.len() {
+            let file = view.files[view.cursor]
+            line(mut v, " ${file.origin} · ${space_label(file.size)} · ${view.cursor+1}/${view.lines.len()}", p.blue, p.base, true)
+            draw_thumbnail(s, mut v, p, cols, rows - 7)
+        }
+    } else {
+        line(mut v, " ${view.summary}", p.blue, p.base, true)
+        let page = rows - 4
+        if !view.bin && view.breakdown.len() == 3 {
+            if cols >= 76 {
+                line(mut v, " ${view.breakdown[0]}   ${view.breakdown[1]}   ${view.breakdown[2]}", p.text, p.base, false)
+                page -= 1
+            } else if rows >= 11 {
+                for part in view.breakdown { line(mut v, " $part", p.text, p.base, false) }
+                page -= 3
+            }
+            line(mut v, " ${view.space}", p.green, p.base, false)
+            page -= 1
+        }
+        let start = view.cursor / page * page
+        for i in start..std.num.min(view.lines.len(), start + page) {
+            choice(mut v, printable(view.lines[i]), i == view.cursor, p)
+        }
+    }
+    v.spacer(.Fill, .Fill)
+    let hint = if view.bin { " r restore   D delete permanently   Q audit" }
+        else if view.cursor < view.candidates { " x quarantine   Q view quarantine" } else { " Read only   Q view quarantine" }
+    line(mut v, if view.message.is_empty() { hint } else { printable(view.message) }, p.yellow, p.base, false)
+    line(mut v, " ↑↓ move   Space preview   g/G first/last   Esc back", p.muted, p.panel, false)
+}
+
+pub fn draw_overview(view: Overview, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    line(mut v, " ${view.title}", p.accent, p.panel, true)
+    line(mut v, " ${view.summary}", p.blue, p.base, true)
+    let header = if view.sites { "     Site                        Posts     Drafts    Warnings  Git" }
+        else { " Check candidates manually · templates and external references may use images" }
+    line(mut v, header, p.muted, p.base, false)
+    if view.detail && view.cursor < view.lines.len() {
+        let text = if view.sites { view.details[view.cursor].clone() } else { view.lines[view.cursor].clone() }
+        v.text(printable(text), .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
+        line(mut v, " ↑↓ move   Esc back", p.muted, p.panel, false)
+        return
+    }
+    let page = rows - 5
+    let start = view.cursor / page * page
+    for i in start..std.num.min(view.lines.len(), start + page) {
+        choice(mut v, printable(view.lines[i]), view.cursor == i, p)
+    }
+    v.spacer(.Fill, .Fill)
+    let hint = if view.sites { " ↑↓ select   Enter open   Space details   Esc back" } else { " Read only   ↑↓ scroll   Space details   g/G first/last   Esc back" }
+    line(mut v, hint, p.muted, p.panel, false)
+}

@@ -10,6 +10,15 @@ and terminal access explicit.
 | --- | --- |
 | `main.blood` | Blood CLI arguments, command routing, diagnostics and terminal rendering |
 | `config.blood` | Typed JSON registry, validation, active site and atomic file replacement |
+| `setup.blood`, `setup_view.blood`, `tests/setup.py` | First run, section detection, site editing, review, backups and stale configuration checks |
+| `commands.blood` | Context-sensitive command palette and dispatch to dashboard shortcuts |
+| `metadata.blood` | Conservative YAML edits using the shared repair diff, backup and undo path |
+| `taxonomy.blood` | On-demand counts, post selection, category and tag operations using one metadata repair batch |
+| `favorites.blood` | Private favorites file, locked updates and site ordering |
+| `overview.blood`, `audit.blood`, `references.blood` | On-demand site totals, Git state, local image references and duplicate groups |
+| `quarantine.blood`, `tests/quarantine.py` | Per-site receipts, hash checks, guarded same-filesystem moves, restore and permanent deletion |
+| `workflow_tests.blood`, `tests/workflow.py` | Metadata review, stale writes, undo, favorites, site switching and audit fixtures |
+| `search.blood` | Shared CLI and dashboard filters for metadata, calendar status and text |
 | `content.blood` | Read-only traversal, YAML/TOML/JSON parsing, search and post records |
 | `calendar.blood` | Local time resolution, chronological events, monthly grid and agenda |
 | `stats.blood`, `stats_tests.blood` | Read-only CLI and terminal statistics from calendar entries, monthly and rolling counts |
@@ -21,6 +30,7 @@ and terminal access explicit.
 | `repair_tests.blood`, `tests/repairs.py` | Policy tests and end-to-end CLI and terminal repair tests |
 | `writing.blood` | Draft validation, timezone handling, slug generation, numbering and exclusive creation |
 | `editor.blood` | Resolve indexed posts and launch editors with inherited terminal streams |
+| `post_files.blood` | File manager integration and reviewed moves to the system Trash with bundle and content checks |
 | `compose.blood` | TUI form, paste handling and draft confirmation |
 | `sources.blood` | Source discovery, duplicate checks, Markdown and YAML transformations |
 | `images.blood` | Image resolution records, conversion, temporary staging and exclusive bundle writes |
@@ -38,6 +48,7 @@ and terminal access explicit.
 | `publish_tests.blood`, `tests/publishing.py` | Policy tests and isolated process integration tests |
 | `dashboard.blood` | Terminal runtime, site loading, Git snapshot and preference persistence |
 | `navigation.blood` | Keyboard input, selection, section filters and live search |
+| `reader.blood` | Terminal Markdown formatting, word wrapping and full-post scrolling |
 | `view.blood`, `theme.blood` | Responsive frames, shared colors and appearance settings |
 | `dashboard_tests.blood` | Headless `tui.TestApp` rendering, resize and input tests |
 | `skjald_tests.blood` | In-memory filesystem, captured output, CLI tests and parsing fixtures |
@@ -53,11 +64,23 @@ registration can be saved together.
 
 The current filesystem reader accepts directories independent of the Hugo
 root. The TUI and CLI share `collect`, `summary` and the registry.
-The TUI keeps a folded search string and a UTF-8 excerpt of up to 640 bytes
-per post. Input callbacks only update memory. A site change or refresh exits
+The TUI keeps a folded search string and the original-case Markdown body
+per post. Preview layout is bounded by the viewport. The full reader caches
+wrapped lines for the selected post and reflows on width changes.
+Input callbacks only update memory. A site change or refresh exits
 the terminal loop and reloads the snapshot before starting a fresh runtime.
-Site changes are saved after the target scan succeeds. Git status runs with
-`--no-optional-locks` to avoid incidental index writes.
+Switching to a registered site saves the selection after the target scan
+succeeds. The setup form validates paths before saving and activating a site.
+One Git status process reads the branch and working tree state alongside
+the content scan. It uses `--no-optional-locks` and a two-second timeout.
+If Git fails, the dashboard displays the status as unavailable.
+
+Search folds original-case metadata when matching filters. The taxonomy
+browser retains distinct spellings and counts each term once per post.
+Calendar entries supply publication status. The first request for recently
+edited posts reads file modification times and builds an ordered list of
+indices. The underlying post order stays stable for calendar references.
+Reloading the site discards this list.
 
 A scoped worker coalesces image requests during navigation. It reads a
 regular local file up to 64 MiB into a temporary directory, runs ImageMagick

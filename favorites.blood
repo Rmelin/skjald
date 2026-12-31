@@ -1,0 +1,67 @@
+namespace skjald
+
+// Keep favorites outside the site. No draft text or Markdown is copied.
+priv fn favorite_file(home: str) -> str { std.path.join(home, "favorites.json") }
+
+pub fn favorites(home: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    let path = favorite_file(home)
+    if !(std.sys.Fs.exists(path) ?? return .None) { return .Some([]) }
+    let raw = repair_read(path) ?? return .None
+    let items = std.json.decode<Vec<str>>(raw) ?? return .None
+    .Some(move items)
+}
+
+pub fn save_star(home: str, items: Vec<str>, key: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(lock) = std.sys.Fs.try_lock_path(std.path.join(home, "publish.lock"))? else { return "Another operation is running." }
+    defer std.sys.Fs.Lock.release(move lock)
+    let latest = favorites(home) ?? return "Cannot read favorites."
+    if latest != items { return "Favorites changed. Reload first." }
+    let next: Vec<str> = []
+    if !items.contains(key) { next.push(key.clone()) }
+    for item in items { if item != key { next.push(item.clone()) } }
+    let file = std.sys.AtomicFile.create(favorite_file(home), 384u32)?
+    file.write_all(std.json.encode(next)) catch {
+        e => {
+            std.sys.AtomicFile.abort(move file)
+            fail e
+        },
+    }
+    std.sys.AtomicFile.commit(move file)?
+    ""
+}
+
+pub fn arrange_stars(mut s: Screen, cfg: Config) {
+    let keys: Set<str> = Set.new()
+    for item in s.stars { let _ = keys.insert(item.clone()) }
+    s.sites.clear()
+    for pinned in [true, false] {
+        for site in cfg.sites {
+            if keys.contains("site:${site.name}") == pinned { s.sites.push(site.name.clone()) }
+        }
+    }
+    for i in 0..s.posts.len() {
+        s.posts[i].starred = keys.contains(s.posts[i].path)
+    }
+}
+
+pub fn toggle_star(home: str, cfg: Config, mut s: Screen) needs { std.sys.Fs } {
+    let sites = s.section == 5
+    let key = if sites { "site:${s.sites[s.cursor]}" } else { s.posts[s.visible[s.cursor]].path.clone() }
+    let message = save_star(home, s.stars, key) ?? "Could not save favorites."
+    if !message.is_empty() { s.notice = message.clone()
+        return
+    }
+    let was = s.stars.contains(key)
+    s.stars = favorites(home) ?? {
+        s.notice = "Cannot reload favorites."
+        return
+    }
+    arrange_stars(mut s, cfg)
+    s.notice = if was { "Removed from favorites" } else { "Added to favorites" }
+    if sites {
+        for i in 0..s.sites.len() { if "site:${s.sites[i]}" == key { s.cursor = i } }
+    } else if s.section == 0 {
+        filter_posts(mut s)
+        for i in 0..s.visible.len() { if s.posts[s.visible[i]].path == key { s.cursor = i } }
+    }
+}

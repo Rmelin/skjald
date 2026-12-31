@@ -6,7 +6,7 @@ pub fn repair_history_rows(home: str, site: Site) -> Vec<str> needs { std.sys.Fs
     for r in records {
         let status = if r.reverted { " (undone)" } else { "" }
         rows.push("${r.at}  ${r.action}$status · ${r.issue} · ${r.path}")
-        if r.action == "fix" || r.action == "schedule" || r.action == "undo" { rows.push("  Backup: $home/backups/repair-${r.before}.md") }
+        if r.action == "fix" || r.action == "schedule" || r.action == "metadata" || r.action == "undo" { rows.push("  Backup: $home/backups/repair-${r.before}.md") }
     }
     if rows.is_empty() { rows.push("No repairs recorded.") }
     rows

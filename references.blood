@@ -1,0 +1,93 @@
+namespace skjald
+
+pub struct References {
+    names: Set<str> = Set.new(),
+    special: Vec<str> = [],
+    incomplete: bool = false,
+}
+
+priv fn reference_source(name: str) -> bool {
+    let ext = fold(std.path.extension(name) ?? "")
+    match ext {
+        "md" | "markdown" | "mdown" | "org" | "rst" | "adoc" | "asciidoc" | "html" | "htm" |
+        "gohtml" | "tmpl" | "gotmpl" | "css" | "scss" | "sass" | "less" | "js" | "ts" |
+        "json" | "toml" | "yaml" | "yml" | "xml" | "svg" | "txt" | "csv" | "canvas" => true,
+        _ => false,
+    }
+}
+
+pub fn reference_text(text: str, mut refs: References) {
+    if !text.contains(".") && !text.contains("%") { return }
+    let raw = fold(text)
+    if raw.contains("%") {
+        let decoded = ""
+        if (try std.enc.push_percent_decode(mut decoded, raw)).is_ok() { raw = fold(decoded) }
+    }
+    for name in refs.special {
+        if raw.contains(name) { let _ = refs.names.insert(name.clone()) }
+    }
+    let token = ""
+    for c in raw.chars() {
+        if c == '/' || c == '\\' || c == '"' || c == '\'' || c == '(' || c == ')' || c == '[' || c == ']' ||
+            c == '<' || c == '>' || c == '?' || c == '#' || c == '|' || c == '=' || c == ',' || c == ':' ||
+            c == '`' || c == '{' || c == '}' || c == ';' || c <= 32 {
+            if !token.is_empty() { note_reference(token, mut refs.names)
+                token = ""
+            }
+        } else { std.text.push_char(mut token, c) }
+    }
+    note_reference(token, mut refs.names)
+}
+
+priv fn scan_references(dir: str, mut seen: Set<str>, mut refs: References, top: bool) needs { std.sys.Fs } {
+    if dir.is_empty() { return }
+    let exists = std.sys.Fs.exists(dir) ?? { refs.incomplete = true
+        return
+    }
+    if !exists { return }
+    let path = std.sys.Fs.resolve(dir) ?? { refs.incomplete = true
+        return
+    }
+    if !seen.insert(path.clone()) { return }
+    let entries = std.sys.Fs.list(path) ?? { refs.incomplete = true
+        return
+    }
+    for entry in entries {
+        if entry.name.starts_with(".") || entry.name == "node_modules" { continue }
+        let next = std.path.join(path, entry.name)
+        if entry.kind == .Dir {
+            if !top { scan_references(next, mut seen, mut refs, false) }
+        } else if reference_source(entry.name) {
+            if entry.kind != .File { refs.incomplete = true
+                continue
+            }
+            let text = repair_read(next) ?? { refs.incomplete = true
+                continue
+            }
+            reference_text(text, mut refs)
+        }
+    }
+}
+
+pub fn site_references(site: Site, photos: Vec<Photo>) -> References needs { std.sys.Fs } {
+    let refs = References {}
+    for photo in photos {
+        let name = fold(std.path.file_name(photo.path) ?? "")
+        if name.contains(" ") || name.contains("(") || name.contains(")") || name.contains(",") {
+            refs.special.push(name.clone())
+        }
+    }
+    let seen: Set<str> = Set.new()
+    scan_references(site.root, mut seen, mut refs, true)
+    for dir in ["content", "config", "data", "layouts", "themes", "assets", "static", "i18n", "archetypes"] {
+        scan_references(std.path.join(site.root, dir), mut seen, mut refs, false)
+    }
+    for path in [site.articles.clone(), site.micro.clone(), site.publishing.layout_dir.clone()] {
+        scan_references(path, mut seen, mut refs, false)
+    }
+    if site.source != "hugo" {
+        scan_references(site.notes, mut seen, mut refs, false)
+        scan_references(site.assets, mut seen, mut refs, false)
+    }
+    refs
+}

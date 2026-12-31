@@ -1,0 +1,56 @@
+namespace skjald
+
+test "metadata changes preserve the body and unrelated YAML and normalize simple lists" {
+    let raw = "---\ntitle: Old\ntags:\n  - Blue\n  - Sky\ncategory: Notes\ndraft: true\ncustom: 7 # keep\n---\n\n# Essay\n---\n"
+    let .Some(form) = read_metadata("a.md", raw) else { assert false
+        return
+    }
+    assert form.values[3] == "Blue, Sky" && form.keys[4] == "category"
+    form.values[0] = "New: Æble"
+    form.values[3] = "Blue, Coast"
+    form.values[4] = "New day"
+    form.values[5] = "false"
+    let plan = metadata_plan(form)
+    assert plan.error.is_empty() && plan.items.len() == 1
+    assert plan.rows[0].contains("next build")
+    let out = plan.items[0].after
+    assert out.contains("title: \"New: Æble\"") && out.contains("category: \"New day\"")
+    assert out.contains("tags: [\"Blue\",\"Coast\"]")
+    assert out.ends_with("custom: 7 # keep\n---\n\n# Essay\n---\n")
+}
+
+test "metadata refuses ambiguous rewrites and non YAML front matter" {
+    assert read_metadata("a.md", "+++\ntitle='Old'\n+++\n").is_none()
+    assert read_metadata("a.md", "---\ntitle: Old\ntags: {key: value}\n---\n").is_none()
+    let .Some(form) = read_metadata("a.md", "---\ntitle: Old # retain\n---\nBody") else { assert false
+        return
+    }
+    assert !metadata_plan(form).error.is_empty()
+    form.values[0] = "New"
+    assert !metadata_plan(form).error.is_empty()
+}
+
+test "favorite filter never changes underlying post indices" {
+    let s = Screen { name: "test", git: "", branch: "", sites: ["test"], totals: Totals {},
+        posts: [Post { path: "one", micro: false }, Post { path: "two", micro: false, starred: true }] }
+    filter_posts(mut s)
+    assert s.visible[0] == 1 && s.posts[0].path == "one"
+    let _ = dashboard_key(mut s, 'z')
+    assert s.only_stars && s.visible.len() == 1 && s.visible[0] == 1
+    let _ = dashboard_key(mut s, terminal.KEY_ESCAPE)
+    assert !s.only_stars && s.visible.len() == 2
+}
+
+test "audit treats percent encoded names as possible references and skips unreadable post checks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/web/blog")?
+        std.sys.write_text("/web/blog/blue sky.jpg", "pixels")?
+        std.sys.write_text("/web/blog/extra.png", "sample")?
+        let site = Site { name: "demo", root: "/web", articles: "/web/blog", micro: "" }
+        let post = Post { path: "/web/blog/a.md", micro: false, search_text: "a.md\n![alt](blue%20sky.jpg)\n```\n![](extra.png)\n```" }
+        let report = audit_images(site, [move post])?
+        assert report.lines.len() == 1 && report.lines[0].contains("extra.png")
+        let incomplete = audit_images(site, [Post { path: "unreadable", micro: false }])?
+        assert incomplete.lines.len() == 1 && incomplete.lines[0].contains("skipped")
+    }
+}

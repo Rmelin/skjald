@@ -1,0 +1,174 @@
+namespace skjald
+
+pub struct MetadataEdit {
+    tax: Taxonomies = Taxonomies {},
+    active: bool = false,
+    review: bool = false,
+    path: str = "",
+    before: str = "",
+    keys: Vec<str> = ["title", "slug", "author", "tags", "categories", "draft", "image"],
+    values: Vec<str> = [],
+    original: Vec<str> = [],
+    field: u64 = 0,
+    error: str = "",
+}
+
+priv fn list_key(key: str) -> bool {
+    key == "tags" || key == "categories"
+}
+
+// The original header is retained. Only changed top-level fields are replaced.
+pub fn read_metadata(path: str, raw: str) -> Option<MetadataEdit> {
+    let nl = if raw.starts_with("---\r\n") { "\r\n" } else { "\n" }
+    if !raw.starts_with("---$nl") { return .None }
+    let start = 3 + nl.len()
+    let end = raw.find_from("${nl}---", start) ?? return .None
+    let rest = raw[end + nl.len()..]
+    if rest != "---" && !rest.starts_with("---$nl") { return .None }
+    let header = raw[start..end].clone()
+    if header.trim().starts_with("{") || header.contains("<<:") { return .None }
+    let doc = yaml.Doc.parse(header) ?? return .None
+    let root = doc.doc_root(0) ?? return .None
+    if doc.kind(root) != .Map { return .None }
+    let form = MetadataEdit { active: true, path: path.clone(), before: raw.clone() }
+    if doc.get(root, "category").is_some() && doc.get(root, "categories").is_none() { form.keys[4] = "category" }
+    for key in form.keys {
+        let value = if key == "draft" { "false" } else { "" }
+        if doc.get(root, key) is .Some(node) {
+            if doc.kind(node) == .Scalar {
+                value = doc.as_str(node) ?? return .None
+            } else if list_key(key) && doc.kind(node) == .Seq {
+                for j in 0..doc.child_count(node) {
+                    let id = doc.at(node, j) ?? return .None
+                    let term = doc.as_str(id) ?? return .None
+                    if term.contains(",") || term.trim() != term { return .None }
+                    if j > 0 { value.push(", ") }
+                    value.push(term)
+                }
+            } else { return .None }
+        }
+        if printable(value) != value { return .None }
+        if key == "draft" {
+            value = fold(value)
+            if value != "true" && value != "false" { return .None }
+        }
+        form.values.push(move value)
+    }
+    form.original = form.values.clone()
+    .Some(move form)
+}
+
+pub fn metadata_plan(form: MetadataEdit) -> Repairs {
+    if form.values[4] != form.original[4] {
+        let err = category_error(form.tax, terms(form.values[4]))
+        if !err.is_empty() { return Repairs { error: err.clone() } }
+    }
+    if form.values == form.original { return Repairs { error: "No changes." } }
+    if form.values[0].trim().is_empty() { return Repairs { error: "Enter a title." } }
+    if form.values[1] != form.original[1] && form.values[1] != slugify(form.values[1]) {
+        return Repairs { error: "Use a lowercase slug with hyphens." }
+    }
+    let nl = if form.before.starts_with("---\r\n") { "\r\n" } else { "\n" }
+    let start = 3 + nl.len()
+    let end = form.before.find_from("${nl}---", start) ?? return Repairs { error: "Missing header." }
+    let lines = form.before[start..end].clone().split(nl)
+    let omitted: Set<u64> = Set.new()
+    let manual = "Complex YAML or comments on this field. Use e to edit."
+    for i in 0..form.keys.len() {
+        if form.values[i] == form.original[i] { continue }
+        let key = form.keys[i]
+        let value = form.values[i]
+        let encoded = if key == "draft" { value.clone() } else if list_key(key) { std.json.encode(terms(value)) }
+            else { std.json.encode(value) }
+        let found = false
+        for j in 0..lines.len() {
+            let line = lines[j].clone()
+            if line.trim().starts_with("#") { continue }
+            let head = line.split(":")[0].trim().replace("\"", "").replace("'", "")
+            if fold(head) != key { continue }
+            if found || !line.starts_with("$key:") { return Repairs { error: manual.clone() } }
+            let old = line[key.len()+1..].trim()
+            if old.contains("#") || old.starts_with("&") || old.starts_with("*") || old.starts_with("!") ||
+                old.starts_with(">") || old.starts_with("|") { return Repairs { error: manual.clone() } }
+            if old.is_empty() && list_key(key) {
+                // Accept plain block sequences only. Never remove comments or
+                // continuation lines when converting a list to inline YAML.
+                let count: u64 = 0
+                for k in j+1..lines.len() {
+                    let part = lines[k].trim()
+                    if !part.starts_with("- ") { break }
+                    if part.contains("#") || part.contains("&") || part.contains("*") ||
+                        part.contains(">") || part.contains("|") || part.contains("!") { return Repairs { error: manual.clone() } }
+                    let _ = omitted.insert(k)
+                    count += 1
+                }
+                if count != terms(form.original[i]).len() { return Repairs { error: manual.clone() } }
+            } else if j + 1 < lines.len() {
+                let next = lines[j+1]
+                if next.starts_with(" ") || next.starts_with("- ") { return Repairs { error: manual.clone() } }
+            }
+            lines[j] = "$key: $encoded"
+            found = true
+        }
+        if !found { lines.push("$key: $encoded") }
+    }
+    let after = "---$nl"
+    for i in 0..lines.len() { if !omitted.contains(i) { after.push("${lines[i]}$nl") } }
+    after.push(form.before[end+nl.len()..])
+    if after.len() > 8388608 { return Repairs { error: "Over 8 MiB." } }
+    let check = read_metadata(form.path, after) ?? return Repairs { error: manual.clone() }
+    for i in 0..form.keys.len() {
+        if list_key(form.keys[i]) {
+            if terms(check.values[i]) != terms(form.values[i]) { return Repairs { error: manual.clone() } }
+        } else if check.values[i] != form.values[i] { return Repairs { error: manual.clone() } }
+    }
+    let plan = Repairs { items: [Repair { action: "metadata", issue: "Edit metadata", path: form.path.clone(),
+        before: form.before.clone(), after: move after }] }
+    repair_diff(mut plan)
+    if form.values[5] != form.original[5] && form.values[5] == "false" {
+        plan.rows.insert(0, "! Removing draft status can include this post in the next build.") ?? return Repairs { error: "Review failed." }
+    }
+    plan
+}
+
+pub fn metadata_key(mut form: MetadataEdit, code: u32, kind: u8, ctrl: bool) -> tui.Action {
+    let i = form.field
+    form.error = ""
+    if ctrl {
+        if i != 5 && (code == 'u' || code == 'U' || code == 21) { form.values[i] = "" }
+    } else if code == terminal.KEY_ESCAPE { form.active = false }
+    else if code == terminal.KEY_ENTER && kind == terminal.KEY_PRESS {
+        let plan = metadata_plan(form)
+        if plan.error.is_empty() { form.review = true
+            return .Quit
+        }
+        form.error = plan.error.clone()
+    } else if code == terminal.KEY_DOWN || code == terminal.KEY_TAB { form.field = next_field(i, form.keys.len(), 3, form.tax, 1) }
+    else if code == terminal.KEY_UP { form.field = next_field(i, form.keys.len(), 3, form.tax, form.keys.len()-1) }
+    else if i == 5 {
+        if kind == terminal.KEY_PRESS && (code == terminal.KEY_LEFT || code == terminal.KEY_RIGHT || code == ' ') {
+            form.values[i] = if form.values[i] == "true" { "false" } else { "true" }
+        }
+    } else { input_key(mut form.values[i], code) }
+    .Redraw
+}
+
+pub fn draw_metadata(form: MetadataEdit, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
+    line(mut v, " Edit metadata", p.accent, p.panel, true)
+    let page = rows - 6
+    let start = form.field / page * page
+    for i in start..std.num.min(start + page, form.keys.len()) {
+        if (i == 3 && !form.tax.tags) || (i == 4 && !form.tax.categories) { continue }
+        let caret = if i != form.field { "" } else if i == 5 { " ◀ ▶" } else { "▏" }
+        let value = form.values[i].clone()
+        if i == form.field && value.len() > cols - 22 {
+            let at = value.floor_char_boundary(value.len() - (cols - 22))
+            value = "…${value[at..]}"
+        }
+        choice(mut v, "${form.keys[i]}: $value$caret", form.field == i, p)
+    }
+    let hint = if !form.error.is_empty() { form.error.clone() }
+        else if list_key(form.keys[form.field]) { "Comma-separated values" }
+        else if form.field == 5 { "←/→ change draft status" } else { "Ctrl-U clear field" }
+    line(mut v, " $hint", p.yellow, p.base, false)
+}

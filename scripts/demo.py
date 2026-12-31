@@ -32,10 +32,12 @@ def create(base, today):
         path = (micro if i % 3 == 1 else articles) / title.lower().replace(" ", "-") / "index.md"
         path.parent.mkdir()
         draft = "true" if i in (2, 6) else "false"
-        body = ("We left the harbour just before sunrise. The tide was still going out, "
+        body = ("We left the harbour just before **sunrise**. The tide was still going out, "
                 "leaving a narrow ribbon of wet sand beneath the cliffs.\n\n"
+                "## The path inland\n\n"
                 "Beyond the last boathouse the path turned inland, through tall grass "
-                "and a stand of wind-bent pines.") if not i else f"Notebook entry for {day}."
+                "and a stand of wind-bent pines.\n\n"
+                "On the way back we saw:\n\n- Three seals on the sandbank\n- A pair of eiders by the pier") if not i else f"Notebook entry for {day}."
         path.write_text(f"---\ntitle: {title}\ndate: {day}\ndraft: {draft}\n---\n\n{body}\n")
     site = dict(name="journal.example", root=str(root), articles=str(articles), micro=str(micro), timezone="UTC")
     (base / "config.json").write_text(json.dumps(dict(active=site["name"], sites=[site])))

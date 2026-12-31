@@ -1,0 +1,100 @@
+namespace skjald
+
+pub struct Commands {
+    active: bool = false,
+    query: str = "",
+    cursor: u64 = 0,
+    items: Vec<str> = [],
+}
+
+// Each action starts with the existing shortcut. Section jumps use an
+// explicit index so they cannot trigger a context-sensitive shortcut.
+pub fn find_commands(mut s: Screen) {
+    let query = fold(s.commands.query.trim())
+    s.commands.items.clear()
+    s.commands.cursor = 0
+    for action in [
+        "n  New article", "m  New micropost", "/  Search posts", "o  Toggle recently edited",
+        "C  Calendar", "T  Statistics", "W  Warnings", "M  Media library",
+        "s  Switch site", "A  Add site", "E  Edit site settings", "r  Reload from disk",
+        "B  All sites overview", "I  Image audit · duplicates and unused images", "z  Toggle favorites",
+        "Q  Image quarantine · restore or remove",
+        "v  Preview Hugo site", "b  Build locally", "d  Review dry-run", "p  Review publish",
+        "H  Deployment history", "?  Keyboard shortcuts", "q  Quit",
+    ] {
+        if !s.has_micro && action.starts_with("m ") { continue }
+        if fold(action).contains(query) { s.commands.items.push(action.clone()) }
+    }
+    for i in [0u64, 1, 2, 3, 6] {
+        if i == 2 && !s.has_micro { continue }
+        let label = "$i  Open ${s.labels[i]}"
+        if fold(label).contains(query) { s.commands.items.push(move label) }
+    }
+    let selected = s.focus && s.cursor < s.visible.len()
+    let extra: Vec<str> = []
+    if s.tax.categories { extra.push("c  Categories") }
+    if s.tax.tags { extra.push("K  Tags") }
+    if s.cursor < s.visible.len() {
+        extra.push("a  Edit metadata")
+        extra.push("*  Toggle favorite post")
+    } else if s.section == 5 && s.cursor < s.sites.len() { extra.push("*  Toggle favorite site") }
+    if s.section == 4 {
+        if selected {
+            extra.push("f  Fix selected warning")
+            extra.push("i  Ignore selected warning")
+        }
+        extra.push("F  Review all fixes")
+        extra.push("u  Undo repair")
+        extra.push("L  Repair history")
+    } else { extra.push("i  Import or sync notes") }
+    if s.section <= 4 { extra.push("   Toggle preview pane") }
+    if selected {
+        extra.push("e  Edit selected post")
+        extra.push("O  Open containing folder")
+        extra.push("x  Move selected post to Trash")
+        extra.push("S  Schedule selected post")
+        extra.push("U  Cancel schedule")
+        extra.push("X  Set expiry")
+        extra.push("R  Remove expiry")
+    }
+    for action in extra {
+        if fold(action).contains(query) { s.commands.items.push(action.clone()) }
+    }
+}
+
+pub fn command_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
+    if code == terminal.KEY_ESCAPE { s.commands = Commands {} }
+    else if code == terminal.KEY_DOWN || code == terminal.KEY_TAB {
+        if !s.commands.items.is_empty() { s.commands.cursor = (s.commands.cursor + 1) % s.commands.items.len() }
+    } else if code == terminal.KEY_UP {
+        if s.commands.cursor > 0 { s.commands.cursor -= 1 }
+        else if !s.commands.items.is_empty() { s.commands.cursor = s.commands.items.len() - 1 }
+    } else if code == terminal.KEY_ENTER {
+        if kind != terminal.KEY_PRESS || s.commands.items.is_empty() { return .None }
+        let action = s.commands.items[s.commands.cursor].clone()
+        s.commands = Commands {}
+        let key = action.byte(0).to_u32()
+        if key >= '0' && key <= '9' {
+            change_section(mut s, (key - '0').to_u64())
+            s.focus = true
+            return .Redraw
+        }
+        return dashboard_key(mut s, key)
+    } else {
+        input_key(mut s.commands.query, code)
+        find_commands(mut s)
+    }
+    .Redraw
+}
+
+pub fn draw_commands(c: Commands, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    line(mut v, " Commands  › ${c.query}▏", p.accent, p.panel, true)
+    let page = rows - 5
+    let start = (c.cursor / page) * page
+    if c.items.is_empty() { line(mut v, " No matching actions", p.muted, p.base, false) }
+    for i in start..std.num.min(c.items.len(), start + page) {
+        let text = c.items[i].clone()
+        let label = if text.contains("  Open ") { text[3..].clone() } else { text }
+        choice(mut v, label, i == c.cursor, p)
+    }
+}

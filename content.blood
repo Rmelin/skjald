@@ -10,7 +10,13 @@ pub struct Post {
     draft: bool = false,
     issue: str = "",
     search_text: str = "",
-    excerpt: str = "",
+    tags: Vec<str> = [],
+    categories: Vec<str> = [],
+    authors: Vec<str> = [],
+    status: str = "unknown",
+    edited: str = "",
+    starred: bool = false,
+    body: str = "",
     cover: str = "",
     slug: str = "",
     proposed_slug: str = "",
@@ -21,11 +27,6 @@ pub struct Post {
 pub fn field(doc: yaml.Doc, root: yaml.NodeId, key: str) -> str {
     let .Some(id) = doc.get(root, key) else { return "" }
     doc.as_str(id) ?? ""
-}
-
-priv fn preview(text: str) -> str {
-    let end = text.floor_char_boundary(std.num.min(text.len(), 640))
-    text[0..end].clone()
 }
 
 priv fn json_header(source: str, mut post: Post) {
@@ -42,13 +43,18 @@ priv fn json_header(source: str, mut post: Post) {
     if post.expires.is_empty() { post.expires = doc.str_or("expirydate", "") ?? "" }
     post.cover = doc.str_or("image", "") ?? ""
     post.slug = doc.str_or("slug", "") ?? ""
+    json_terms(doc, "tags", mut post.tags)
+    json_terms(doc, "categories", mut post.categories)
+    json_terms(doc, "category", mut post.categories)
+    json_terms(doc, "author", mut post.authors)
+    json_terms(doc, "authors", mut post.authors)
     if post.title.trim().is_empty() { post.issue = "Missing title" }
     let .Ok(draft) = try doc.bool_or("draft", false) else {
         post.issue = "Invalid draft flag"
         return
     }
     post.draft = draft
-    post.excerpt = preview(source[cursor.offset()..].trim())
+    post.body = source[cursor.offset()..].trim()
 }
 
 pub fn metadata(text: str, mut post: Post) {
@@ -61,7 +67,7 @@ pub fn metadata(text: str, mut post: Post) {
     let delimiter = if is_toml { "+++" } else { "---" }
     if !is_toml && !source.starts_with("---\n") {
         post.issue = if source.trim().is_empty() { "Empty file" } else { "Missing front matter" }
-        post.excerpt = preview(source)
+        post.body = source.clone()
         return
     }
     let header = ""
@@ -86,7 +92,7 @@ pub fn metadata(text: str, mut post: Post) {
             return
         }
         json_header(toml.encode_json(doc, false), mut post)
-        post.excerpt = preview(body)
+        post.body = move body
         return
     }
     let .Ok(doc) = try yaml.Doc.parse(header) else {
@@ -105,11 +111,16 @@ pub fn metadata(text: str, mut post: Post) {
     if post.expires.is_empty() { post.expires = field(doc, root, "expirydate") }
     post.cover = field(doc, root, "image")
     post.slug = field(doc, root, "slug")
+    yaml_terms(doc, root, "tags", mut post.tags)
+    yaml_terms(doc, root, "categories", mut post.categories)
+    yaml_terms(doc, root, "category", mut post.categories)
+    yaml_terms(doc, root, "author", mut post.authors)
+    yaml_terms(doc, root, "authors", mut post.authors)
     let draft = std.text.ascii_lower_str(field(doc, root, "draft"))
     post.draft = draft == "true"
     if post.title.trim().is_empty() { post.issue = "Missing title" }
     if draft != "" && draft != "false" && draft != "true" { post.issue = "Invalid draft flag" }
-    post.excerpt = preview(body)
+    post.body = move body
 }
 
 pub fn fold(text: str) -> str {
@@ -117,6 +128,12 @@ pub fn fold(text: str) -> str {
 }
 
 pub fn scan(dir: str, micro: bool, query: str, mut posts: Vec<Post>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let matcher = photo_matcher()
+    scan_tree(dir, micro, query, matcher, mut posts)?
+}
+
+priv fn scan_tree(dir: str, micro: bool, query: str, matcher: Option<regex.Matcher>, mut posts: Vec<Post>)
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let entries = std.sys.Fs.list(dir)?
     let bundle = false
@@ -127,7 +144,7 @@ pub fn scan(dir: str, micro: bool, query: str, mut posts: Vec<Post>)
         if item.name.starts_with(".") || (bundle && item.name != "index.md") { continue }
         let path = std.path.join(dir, item.name)
         if item.kind == .Dir {
-            scan(path, micro, query, mut posts)?
+            scan_tree(path, micro, query, matcher, mut posts)?
         } else if item.kind == .File && item.name.ends_with(".md") && item.name != "_index.md" {
             let name = if bundle { std.path.file_name(dir) ?? "" } else { item.name.clone() }
             let post = Post { path: path.clone(), micro, filename: name.clone() }
@@ -139,7 +156,7 @@ pub fn scan(dir: str, micro: bool, query: str, mut posts: Vec<Post>)
             }
             metadata(text, mut post)
             if post.issue.is_empty() {
-                post.missing = missing_photo(dir, post.cover, text)
+                post.missing = check_photos(dir, post.cover, text, matcher)
                 if !post.missing.is_empty() { post.issue = "Missing image" }
                 else if post.date.is_empty() { post.issue = "Missing date" }
             }
@@ -155,8 +172,9 @@ pub fn scan(dir: str, micro: bool, query: str, mut posts: Vec<Post>)
 priv fn local_cover(dir: str, post: Post) -> str needs { std.sys.Fs } {
     let ref = post.cover.clone()
     if ref.is_empty() || ref.starts_with("/") || ref.contains(":") {
-        let start = post.excerpt.find("![") ?? return ""
-        let rest = post.excerpt[start..].clone()
+        let end_preview = post.body.floor_char_boundary(std.num.min(post.body.len(), 4096))
+        let start = post.body[0..end_preview].find("![") ?? return ""
+        let rest = post.body[start..end_preview].clone()
         let at = rest.find("](") ?? return ""
         let body = rest[at + 2..].clone()
         let end = body.find(")") ?? return ""

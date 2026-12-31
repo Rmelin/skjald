@@ -1,21 +1,22 @@
-"""Export an actual tmux capture of the demo dashboard as a text-only SVG."""
-from datetime import date
+"""Export the demo dashboard, reader, calendar and statistics from a real tmux session."""
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
 from demo import create, EXE
 
 sys.path.insert(0, str(EXE.parent / "tests"))
-from preview import expect, tm
+from preview import expect, send, tm
 
 
-def export(screen):
+def export(screen, title):
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" '
            'font-family="Menlo,Consolas,monospace" font-size="16" xml:space="preserve">',
-           '<title>skjald dashboard with fictional journal entries</title>',
+           f'<title>skjald {title} with fictional journal entries</title>',
            '<rect width="1280" height="520" rx="14" fill="#1e1e2e"/>']
     fg, bg, bold = "#cdd6f4", "#1e1e2e", False
     for row, line in enumerate(screen.splitlines()):
@@ -58,13 +59,30 @@ def export(screen):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="skjald-capture-") as tmp:
-        create(Path(tmp), date(2026, 12, 30))
+        create(Path(tmp), datetime.now(timezone.utc).date())
+        docs = EXE.parent / "docs"
+        frames = []
         try:
             tm("new-session", "-d", "-x", "124", "-y", "24", "-s", "test",
                "env", "-u", "NO_COLOR", "COLORTERM=truecolor", "TERM=xterm-256color",
                f"SKJALD_HOME={tmp}", str(EXE))
-            expect("journal.example", "Latest by date", "A winter walk")
-            svg = export(tm("capture-pane", "-ept", "test"))
-            (EXE.parent / "docs/dashboard.svg").write_text(svg, encoding="utf-8")
+            for name, key, marker in [("dashboard", "", "Latest by date"),
+                                      ("reader", "PageDown", "PgUp/PgDn"),
+                                      ("calendar", "C", "Mo  Tu  We"),
+                                      ("statistics", "T", "Last 30 days:")]:
+                if key:
+                    send(key)
+                expect("journal.example", marker)
+                svg = export(tm("capture-pane", "-ept", "test"), name)
+                if tmp in svg or str(Path.home()) in svg:
+                    raise ValueError("Unexpected local path in capture")
+                (docs / f"{name}.svg").write_text(svg, encoding="utf-8")
+                if "--gif" in sys.argv:
+                    frame = Path(tmp) / f"{name}.png"
+                    subprocess.run(["rsvg-convert", "-o", frame], input=svg.encode(), check=True)
+                    frames.append(frame)
         finally:
             tm("kill-server")
+        if frames:
+            subprocess.run(["magick", "-delay", "300", *frames, "-loop", "0",
+                            "-layers", "Optimize", docs / "tour.gif"], check=True)

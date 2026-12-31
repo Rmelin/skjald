@@ -1,10 +1,34 @@
 namespace skjald
 
+@derive(Copy)
+priv struct EditedPost {
+    at: i64,
+    index: u64,
+}
+
+// Read mtimes only on demand. Calendar and warning indices stay stable.
+pub fn modified_order(mut posts: Vec<Post>, zone: time.TimeZone) -> Vec<u64> needs { std.sys.Fs } {
+    let edits: Vec<EditedPost> = []
+    for i in 0..posts.len() {
+        let info: Option<std.sys.Stat> = try std.sys.Fs.lstat(posts[i].path)
+        let at = if info is .Some(st) { st.modified.ns } else { std.i64.MIN }
+        if info is .Some(st) { posts[i].edited = std.time.format_date(zone.date_time_at(st.modified).date) }
+        edits.push(EditedPost { at, index: i })
+    }
+    edits.sort_by_key { item => item.at }
+    let order: Vec<u64> = []
+    for i in 0..edits.len() { order.push(edits[edits.len() - 1 - i].index) }
+    order
+}
+
 pub fn run_screen(mut state: Screen) -> i32
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks, terminal.TermWakeSys,
         std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
         let config = tui.RunConfig { title: "skjald" }
         let caps = terminal.caps_from_env()
+        if fold(std.sys.Env.var("TERM_PROGRAM") ?? "") == "rex" || std.sys.Env.var("TERM") == .Some("xterm-rex") {
+            caps.sync_mode = .Never
+        }
         let kitty = use_kitty(caps)
         state.monochrome = caps.color == .Mono
         let rt = tui.Runtime.new<u8>(80, 24, ui.tokens.Theme.Dark, caps, config)
@@ -59,40 +83,55 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
     let warning_index: u64 = 0
     let previews = true
     loop {
-        let .Some(cfg) = load_config(path) else { return problem("Check $path or run skjald init.") }
+        let configured = std.sys.Fs.exists(path) ?? return problem("Cannot check $path.")
+        let cfg = if configured { load_config(path) ?? return problem("Invalid configuration: $path. No changes made.") }
+            else { Config { active: "", sites: [] } }
+        if cfg.sites.is_empty() {
+            let result = setup_session(home, true, theme)
+            if !result.error.is_empty() { return problem(printable(result.error)) }
+            if result.path.is_empty() { return 0 }
+            notice = "Site saved · E edit settings"
+            continue
+        }
         let name = if pending.is_empty() { cfg.active.clone() } else { pending.clone() }
         let .Some(site) = lookup(cfg, name) else { return problem("Register a site with skjald site add.") }
-        let .Ok(posts) = try collect(site, "", false) else {
+        let scanned: Option<Vec<Post>> = .None
+        let git = scope {
+            let worker = fork { dashboard_git(site.root) }
+            scanned = try collect(site, "", false)
+            std.tasks.Task.join_ok(move worker)
+        }
+        let .Some(posts) = scanned else {
             if !pending.is_empty() {
                 notice = "Cannot read $pending. Site unchanged."
                 pending = ""
                 continue
             }
-            return problem("Cannot read ${site.name}. Check $path.")
+            return problem("Cannot read ${site.name}. Run skjald setup to check the paths.")
         }
         if cfg.active != name {
             cfg.active = name.clone()
             save_config(path, cfg) ?? return problem("Cannot save $path.")
         }
-        let sites: Vec<str> = []
-        for item in cfg.sites { sites.push(item.name.clone()) }
         posts.sort_by { a, b => std.text.cmp(b.date, a.date) }
         inspect_posts(home, site, mut posts)
         let totals = summary(posts)
-        let branch = tool(["git", "-C", site.root.clone(), "rev-parse", "--abbrev-ref", "HEAD"])
-        let changes = tool(["git", "--no-optional-locks", "-C", site.root.clone(), "status", "--porcelain"])
-        let git = if changes.is_empty() { "clean" } else if changes == "unavailable" { "unavailable" } else { "modified" }
         let state = Screen {
-            name: move name, branch: move branch, git: move git, sites: move sites,
+            active_site: .Some(site.clone()),
+            tax: site.taxonomies.clone(),
+            name: move name, branch: git.branch.clone(), git: git.status.clone(), sites: [],
             has_micro: !site.micro.is_empty(), article_fields: site.article_fields.clone(), micro_fields: site.micro_fields.clone(),
             posts: move posts, totals, theme: theme.clone(), icons, notice: notice.clone(), form: form.clone(),
             records: site_history(home, site),
             previews,
             destination: "${site.publishing.method} ${site.publishing.target}",
         }
+        state.stars = favorites(home) ?? []
+        arrange_stars(mut state, cfg)
         let timezone: Option<time.TimeZone> = try time.load_system(site.timezone)
         if timezone is .Some(zone) {
             state.cal = calendar(state.posts, zone, site.timezone, std.sys.Clock.wall())
+            index_status(mut state.posts, state.cal)
         }
         filter_posts(mut state)
         if show_stats {
@@ -134,7 +173,90 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
                 }
             }
         }
-        if run_screen(mut state) != 0 { return problem("Terminal unavailable. Try skjald status.") }
+        loop {
+            if run_screen(mut state) != 0 { return problem("Terminal unavailable. Try skjald status.") }
+            if state.operation == "reveal-post" || state.operation == "review-trash" {
+                let selected = state.posts[state.visible[state.cursor]]
+                if state.operation == "reveal-post" { state.notice = reveal_post(selected) }
+                else {
+                    state.trash = trash_review(site, selected)
+                    state.notice = state.trash.error.clone()
+                }
+                state.operation = ""
+                state.requested = ""
+                continue
+            }
+            if state.operation == "change-image" {
+                let action = match state.overview.question {
+                    "MOVE" => "quarantine",
+                    "RESTORE" => "restore",
+                    "DELETE" => "delete",
+                    _ => "",
+                }
+                let file = state.overview.files[state.overview.cursor]
+                let message = change_image(home, site, file, action) ?? "Operation stopped. Check quarantine and permissions."
+                state.overview = quarantine_list(home, site) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
+                state.overview.message = move message
+                if state.library.active {
+                    state.library.photos = media_library(site) ?? []
+                    state.library.expanded = false
+                    search_media(mut state.library)
+                }
+                state.operation = ""
+                state.requested = ""
+                state.thumb = Thumbnail {}
+                continue
+            }
+            if state.operation == "all-sites" || state.operation == "audit" || state.operation == "quarantine-list" {
+                if state.operation == "all-sites" { state.overview = all_sites(home, cfg, state) }
+                else if state.operation == "quarantine-list" {
+                    state.overview = quarantine_list(home, site) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
+                }
+                else {
+                    state.overview = audit_images(site, state.posts) ?? {
+                        state.notice = "Cannot read media directories."
+                        Overview {}
+                    }
+                }
+                state.operation = ""
+                state.requested = ""
+                state.thumb = Thumbnail {}
+                continue
+            }
+            if state.operation == "star" {
+                state.operation = ""
+                toggle_star(home, cfg, mut state)
+                state.requested = ""
+                continue
+            }
+            if state.meta.active && state.meta.review {
+                state.meta.active = false
+                state.operation = "metadata"
+                break
+            }
+            if state.operation == "open-metadata" {
+                state.operation = ""
+                let selected = state.posts[state.visible[state.cursor]]
+                let raw = repair_read(selected.path) ?? {
+                    state.notice = "Cannot safely read post up to 8 MiB."
+                    continue
+                }
+                state.meta = read_metadata(selected.path, raw) ?? {
+                    state.notice = "Use e for complex or non-YAML metadata."
+                    continue
+                }
+                state.meta.tax = site.taxonomies.clone()
+                state.requested = ""
+                continue
+            }
+            if state.operation != "modified-order" { break }
+            state.operation = ""
+            if timezone is .Some(zone) { state.modified = modified_order(mut state.posts, zone) }
+            else { state.modified = modified_order(mut state.posts, time.TimeZone.utc()) }
+            filter_posts(mut state)
+            state.requested = ""
+            state.thumb = Thumbnail {}
+        }
         if state.changed {
             let updated = Appearance { theme: state.theme.clone(), icons: state.icons }
             std.sys.Fs.write_atomic(prefs, std.json.encode_pretty(updated)) ?? return problem("Cannot save $prefs.")
@@ -149,7 +271,19 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         select_path = ""
         if state.section == 8 && (state.refresh || state.edit || state.form.save) { calendar_day = state.cal.day.clone() }
         show_stats = state.section == 10 && state.refresh
-        if state.operation == "schedule" {
+        if state.operation == "taxonomy" {
+            state.catalog.active = false
+            notice = fix_session(home, site, mut state)
+        } else if state.operation == "trash-post" {
+            notice = trash_post(home, site, state.posts[state.visible[state.cursor]], state.trash) ?? "Check the post and Trash in your file manager."
+        } else if state.operation == "metadata" {
+            select_path = state.meta.path.clone()
+            notice = fix_session(home, site, mut state)
+        } else if state.operation == "edit-site" || state.operation == "add-site" {
+            let result = setup_session(home, state.operation == "add-site", theme)
+            notice = if !result.error.is_empty() { printable(result.error) }
+                else if result.path.is_empty() { "Cancelled · site unchanged" } else { "Site saved · E edit settings" }
+        } else if state.operation == "schedule" {
             calendar_day = state.cal.day.clone()
             notice = fix_session(home, site, mut state)
             if notice.starts_with("Schedule saved") && (state.cal.mode == "set" || state.cal.mode == "expire") {

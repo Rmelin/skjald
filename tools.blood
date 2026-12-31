@@ -7,3 +7,33 @@ pub fn tool(args: Vec<str>) -> str needs { std.sys.Process } {
     let result = std.sys.Process.run(cmd) ?? return "unavailable"
     result.stdout.trim()
 }
+
+pub struct DashboardGit {
+    branch: str = "unavailable",
+    status: str = "unavailable",
+}
+
+pub fn parse_dashboard_git(output: str) -> DashboardGit {
+    let branch = ""
+    let status = "clean"
+    for line in output.lines() {
+        if line.starts_with("# branch.head ") {
+            branch = line[14..].clone()
+            if branch == "(detached)" { branch = "HEAD" }
+        } else if !line.is_empty() && !line.starts_with("# ") {
+            status = "modified"
+            break
+        }
+    }
+    if branch.is_empty() { return DashboardGit {} }
+    DashboardGit { branch: move branch, status: move status }
+}
+
+pub fn dashboard_git(root: str) -> DashboardGit needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(["git", "--no-optional-locks", "-C", root.clone(), "status", "--porcelain=v2", "--branch", "--no-ahead-behind"])
+    cmd.stdout = .Capture
+    cmd.timeout_ns = 2000000000
+    let result = std.sys.Process.run_status(cmd) ?? return DashboardGit {}
+    if result.timed_out || result.status != (std.sys.Exit.Code { code: 0 }) { return DashboardGit {} }
+    parse_dashboard_git(result.stdout)
+}

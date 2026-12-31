@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" font-family="Menlo,Consolas,monospace" font-size="16" xml:space="preserve">
+<title>skjald statistics with fictional journal entries</title>
+<rect width="1280" height="520" rx="14" fill="#1e1e2e"/>
+<rect x="20" y="20" width="100" height="20" fill="#cba6f7"/>
+<text x="20" y="36" fill="#1e1e2e" font-weight="bold" textLength="100" lengthAdjust="spacingAndGlyphs">  skjald  </text>
+<rect x="120" y="20" width="320" height="20" fill="#313244"/>
+<text x="120" y="36" fill="#cdd6f4" font-weight="bold" textLength="320" lengthAdjust="spacingAndGlyphs">  journal.example   main · clean</text>
+<rect x="440" y="20" width="820" height="20" fill="#313244"/>
+<text x="20" y="56" fill="#45475a" textLength="200" lengthAdjust="spacingAndGlyphs">╭──────────────────╮</text>
+<text x="220" y="56" fill="#cba6f7" textLength="1040" lengthAdjust="spacingAndGlyphs">╭──────────────────────────────────────────────────────────────────────────────────────────────────────╮</text>
+<text x="20" y="76" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="76" fill="#cdd6f4" textLength="150" lengthAdjust="spacingAndGlyphs">Dashboard      </text>
+<text x="210" y="76" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="76" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="230" y="60" width="300" height="20" fill="#313244"/>
+<text x="230" y="76" fill="#cba6f7" font-weight="bold" textLength="300" lengthAdjust="spacingAndGlyphs"> Statistics · 2026-12-30 · UTC</text>
+<rect x="530" y="60" width="720" height="20" fill="#313244"/>
+<text x="1250" y="76" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="96" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="96" fill="#cdd6f4" textLength="150" lengthAdjust="spacingAndGlyphs">Articles       </text>
+<text x="210" y="96" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="96" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="96" fill="#a6e3a1" font-weight="bold" textLength="400" lengthAdjust="spacingAndGlyphs"> Published 10    Scheduled 0    Drafts 2</text>
+<text x="1250" y="96" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="116" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="116" fill="#cdd6f4" textLength="150" lengthAdjust="spacingAndGlyphs">Microposts     </text>
+<text x="210" y="116" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="116" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="240" y="116" fill="#a6adc8" textLength="420" lengthAdjust="spacingAndGlyphs">Expired 0    Unknown 0    · local metadata</text>
+<text x="1250" y="116" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="136" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="136" fill="#cdd6f4" textLength="60" lengthAdjust="spacingAndGlyphs">Drafts</text>
+<text x="210" y="136" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="136" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="240" y="136" fill="#cdd6f4" font-weight="bold" textLength="360" lengthAdjust="spacingAndGlyphs">Last 30 days: 8 · prior 30: 2 (+6)  </text>
+<text x="1250" y="136" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="156" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="156" fill="#cdd6f4" textLength="80" lengthAdjust="spacingAndGlyphs">Warnings</text>
+<text x="210" y="156" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="156" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="230" y="140" width="390" height="20" fill="#313244"/>
+<text x="230" y="156" fill="#cba6f7" font-weight="bold" textLength="390" lengthAdjust="spacingAndGlyphs"> 2026 · 10 posts · 6 articles · 4 micro</text>
+<rect x="620" y="140" width="630" height="20" fill="#313244"/>
+<text x="1250" y="156" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="176" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="176" fill="#cdd6f4" textLength="50" lengthAdjust="spacingAndGlyphs">Sites</text>
+<text x="210" y="176" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="176" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="176" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Jan   0</text>
+<text x="570" y="176" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="176" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="196" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="196" fill="#cdd6f4" textLength="80" lengthAdjust="spacingAndGlyphs">Settings</text>
+<text x="210" y="196" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="196" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="196" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Feb   0</text>
+<text x="570" y="196" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="196" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="216" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="216" fill="#cdd6f4" textLength="150" lengthAdjust="spacingAndGlyphs">Deployments    </text>
+<text x="210" y="216" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="216" fill="#cba6f7" textLength="20" lengthAdjust="spacingAndGlyphs">│ </text>
+<text x="240" y="216" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">  Mar   0 </text>
+<text x="570" y="216" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="216" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="236" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="60" y="236" fill="#cdd6f4" textLength="80" lengthAdjust="spacingAndGlyphs">Calendar</text>
+<text x="210" y="236" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="236" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="260" y="236" fill="#a6adc8" textLength="70" lengthAdjust="spacingAndGlyphs">Apr   0</text>
+<text x="570" y="236" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="236" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="256" fill="#45475a" textLength="40" lengthAdjust="spacingAndGlyphs">│   </text>
+<text x="60" y="256" fill="#cdd6f4" textLength="50" lengthAdjust="spacingAndGlyphs">Media</text>
+<text x="210" y="256" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="256" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="256" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   May   0</text>
+<text x="570" y="256" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="256" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="276" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="30" y="260" width="180" height="20" fill="#cba6f7"/>
+<text x="30" y="276" fill="#1e1e2e" font-weight="bold" textLength="180" lengthAdjust="spacingAndGlyphs"> › Statistics     </text>
+<text x="210" y="276" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="276" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="276" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Jun   0</text>
+<text x="570" y="276" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="276" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="296" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="296" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="296" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="296" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Jul   0</text>
+<text x="570" y="296" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="296" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="316" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="316" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="316" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="316" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Aug   0</text>
+<text x="570" y="316" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="316" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="336" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="336" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="336" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="336" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Sep   0</text>
+<text x="570" y="336" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="336" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="356" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="356" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="356" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="356" fill="#a6adc8" textLength="100" lengthAdjust="spacingAndGlyphs">   Oct   0</text>
+<text x="570" y="356" fill="#a6adc8" textLength="150" lengthAdjust="spacingAndGlyphs">0 art / 0 micro</text>
+<text x="1250" y="356" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="376" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="376" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="376" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="260" y="376" fill="#89b4fa" textLength="140" lengthAdjust="spacingAndGlyphs">Nov   2  █████</text>
+<text x="570" y="376" fill="#89b4fa" textLength="150" lengthAdjust="spacingAndGlyphs">1 art / 1 micro</text>
+<text x="1250" y="376" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="396" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="396" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="396" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="230" y="380" width="490" height="20" fill="#cba6f7"/>
+<text x="230" y="396" fill="#1e1e2e" font-weight="bold" textLength="490" lengthAdjust="spacingAndGlyphs"> › Dec   8  ████████████████████  5 art / 3 micro</text>
+<rect x="720" y="380" width="530" height="20" fill="#cba6f7"/>
+<text x="1250" y="396" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="416" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="416" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="416" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<rect x="230" y="400" width="130" height="20" fill="#313244"/>
+<text x="230" y="416" fill="#cba6f7" font-weight="bold" textLength="130" lengthAdjust="spacingAndGlyphs"> Upcoming · 0</text>
+<rect x="360" y="400" width="890" height="20" fill="#313244"/>
+<text x="1250" y="416" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="436" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="210" y="436" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="436" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="230" y="436" fill="#a6adc8" textLength="190" lengthAdjust="spacingAndGlyphs"> No upcoming events</text>
+<text x="1250" y="436" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="456" fill="#45475a" textLength="30" lengthAdjust="spacingAndGlyphs">│  </text>
+<text x="50" y="456" fill="#a6adc8" textLength="160" lengthAdjust="spacingAndGlyphs">v0.1.0-alpha.2  </text>
+<text x="210" y="456" fill="#45475a" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="220" y="456" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="1250" y="456" fill="#cba6f7" textLength="10" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="20" y="476" fill="#45475a" textLength="200" lengthAdjust="spacingAndGlyphs">╰──────────────────╯</text>
+<text x="220" y="476" fill="#cba6f7" textLength="1040" lengthAdjust="spacingAndGlyphs">╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯</text>
+<rect x="20" y="480" width="690" height="20" fill="#313244"/>
+<text x="20" y="496" fill="#a6adc8" textLength="690" lengthAdjust="spacingAndGlyphs"> [/] year  j/k move  Tab upcoming  Enter calendar  t today  r refresh</text>
+<rect x="710" y="480" width="550" height="20" fill="#313244"/>
+</svg>

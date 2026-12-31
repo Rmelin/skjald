@@ -1,0 +1,262 @@
+namespace skjald
+
+pub struct Setup {
+    active: bool = false,
+    title: str = "",
+    values: Vec<str> = [],
+    original: Vec<str> = [],
+    field: u64 = 0,
+    request: str = "",
+    message: str = "",
+    review: bool = false,
+    rows: Vec<str> = [],
+    scroll: u64 = 0,
+}
+
+pub fn setup_labels() -> Vec<str> {
+    ["Site name", "Hugo root", "Articles", "Microposts", "Editor", "Timezone", "Source", "Notes", "Assets",
+     "Image format", "Max width", "Quality", "Author", "Default image", "Article fields", "Micro fields",
+     "Preview port", "Git branch", "Commit", "Push", "Git remote", "Deployment", "Destination", "SSH port",
+     "Delete remote", "Script", "Required files", "Layout override",
+     "Categories", "Tags", "Multiple categories", "Require category", "Default category"]
+}
+
+priv fn field_text(fields: Vec<DraftField>) -> str {
+    let text = ""
+    for f in fields {
+        if f.value.contains(";") || f.value.trim() != f.value { return std.json.encode(fields) }
+        if !text.is_empty() { text.push("; ") }
+        text.push(f.key)
+        if f.required { text.push("!") }
+        if !f.value.is_empty() { text.push("=${f.value}") }
+    }
+    text
+}
+
+priv fn parse_fields(raw: str) -> Option<Vec<DraftField>> {
+    if raw.starts_with("[") {
+        let fields = std.json.decode<Vec<DraftField>>(raw) ?? return .None
+        return .Some(move fields)
+    }
+    let fields: Vec<DraftField> = []
+    for part in raw.split(";") {
+        if part.trim().is_empty() { continue }
+        let at = part.find("=") ?? part.len()
+        let key = part[0..at].trim()
+        let required = key.ends_with("!")
+        if required { key = key[0..key.len() - 1].trim() }
+        let value = if at == part.len() { "" } else { part[at + 1..].trim() }
+        fields.push(DraftField { key: move key, value: move value, required })
+    }
+    .Some(move fields)
+}
+
+priv fn argv_text(words: Vec<str>) -> str {
+    if words.is_empty() { return "" }
+    if words.len() == 1 && !words[0].starts_with("[") && words[0].trim() == words[0] { return words[0].clone() }
+    std.json.encode(words)
+}
+
+priv fn parse_words(text: str) -> Option<Vec<str>> {
+    if text.is_empty() { return .Some([]) }
+    if !text.starts_with("[") { return .Some([text.clone()]) }
+    let words = std.json.decode<Vec<str>>(text) ?? return .None
+    for word in words {
+        if printable(word) != word { return .None }
+    }
+    .Some(move words)
+}
+
+pub fn setup_values(site: Site) -> Vec<str> {
+    let pubcfg = site.publishing
+    [site.name.clone(), site.root.clone(), site.articles.clone(), site.micro.clone(), argv_text(site.editor),
+     site.timezone.clone(), site.source.clone(), site.notes.clone(), site.assets.clone(), site.image_format.clone(),
+     "${site.image_width}", "${site.image_quality}", site.author.clone(), site.image.clone(),
+     field_text(site.article_fields), field_text(site.micro_fields), "${pubcfg.preview_port}", pubcfg.branch.clone(),
+     "${pubcfg.commit}", "${pubcfg.push}", pubcfg.remote.clone(), pubcfg.method.clone(), pubcfg.target.clone(),
+     "${pubcfg.port}", "${pubcfg.delete}", argv_text(pubcfg.script), argv_text(pubcfg.required), pubcfg.layout_dir.clone(),
+     "${site.taxonomies.categories}", "${site.taxonomies.tags}", "${site.taxonomies.multiple}",
+     "${site.taxonomies.required}", site.taxonomies.default_category.clone()]
+}
+
+pub fn setup_path(raw: str, root: str, user: str) -> str {
+    let path = raw.trim()
+    if path.is_empty() { return "" }
+    if path.starts_with("~/") && !user.is_empty() { path = std.path.join(user, path[2..].clone()) }
+    if !path.starts_with("/") && !root.is_empty() { path = std.path.join(root, path) }
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    path
+}
+
+priv fn setup_dir(path: str) -> bool needs { std.sys.Fs } {
+    if !path.starts_with("/") || printable(path) != path { return false }
+    (try std.sys.Fs.list(path)).is_ok()
+}
+
+// Search section directories and one language level below content/.
+pub fn detect_sections(mut form: Setup, user: str) needs { std.sys.Fs } {
+    let root = setup_path(form.values[1], "", user)
+    if !setup_dir(root) { form.message = "Enter an existing absolute Hugo root."
+        return
+    }
+    let content = std.path.join(root, "content")
+    let dirs = std.sys.Fs.list(content) ?? {
+        form.message = "No readable content/ directory. Enter paths manually."
+        return
+    }
+    let articles: Vec<str> = []
+    let micro: Vec<str> = []
+    let other: Vec<str> = []
+    for dir in dirs {
+        if dir.kind != .Dir || dir.name.starts_with(".") { continue }
+        let path = std.path.join(content, dir.name)
+        let section = fold(dir.name)
+        if section == "micro" || section == "microposts" || section == "microblog" {
+            micro.push(path.clone())
+        } else if section == "blog" || section == "posts" || section == "articles" || section == "news" || section == "nyheder" {
+            articles.push(path.clone())
+        } else {
+            other.push(path.clone())
+            if section.len() > 5 && section != "danish" && section != "english" { continue }
+            let children = std.sys.Fs.list(path) ?? continue
+            for child in children {
+                if child.kind != .Dir { continue }
+                let key = fold(child.name)
+                if key == "blog" || key == "posts" || key == "articles" || key == "news" || key == "nyheder" {
+                    articles.push(std.path.join(path, child.name))
+                } else if key == "micro" || key == "microposts" || key == "microblog" {
+                    micro.push(std.path.join(path, child.name))
+                }
+            }
+        }
+    }
+    if articles.is_empty() && other.len() == 1 { articles.push(other[0].clone()) }
+    form.values[1] = root.clone()
+    if form.values[0].is_empty() { form.values[0] = std.path.file_name(root) ?? "" }
+    if articles.len() == 1 { form.values[2] = articles[0].clone() }
+    else { form.values[2] = "" }
+    form.values[3] = if micro.len() == 1 { micro[0].clone() } else { "" }
+    form.field = 2
+    form.message = if articles.len() != 1 { "Choose an article directory manually, e.g. content/blog." }
+        else if micro.len() > 1 { "Multiple micropost folders. Choose one or leave empty." }
+        else { "Detected folders. Review paths before saving." }
+}
+
+priv fn invalid(mut form: Setup, index: u64, message: str) -> bool {
+    form.field = index
+    form.message = message.clone()
+    false
+}
+
+pub fn setup_candidate(mut form: Setup, mut site: Site, cfg: Config, user: str) -> bool needs { std.sys.Fs } {
+    let v = form.values.clone()
+    let name = v[0].trim()
+    if name.is_empty() || printable(name) != name { return invalid(mut form, 0, "Enter a site name.") }
+    if name != site.name && lookup(cfg, name).is_some() { return invalid(mut form, 0, "That site name is taken.") }
+    site.name = name.clone()
+    site.root = setup_path(v[1], "", user)
+    if !setup_dir(site.root) { return invalid(mut form, 1, "Enter a readable absolute Hugo root.") }
+    site.articles = setup_path(v[2], site.root, user)
+    site.micro = setup_path(v[3], site.root, user)
+    if !setup_dir(site.articles) { return invalid(mut form, 2, "Choose an existing article directory.") }
+    if !site.micro.is_empty() {
+        if !setup_dir(site.micro) { return invalid(mut form, 3, "Choose a directory or clear to disable.") }
+        let a = std.sys.Fs.resolve(site.articles) ?? return invalid(mut form, 2, "Cannot resolve articles.")
+        let b = std.sys.Fs.resolve(site.micro) ?? return invalid(mut form, 3, "Cannot resolve microposts.")
+        if a == b || a.starts_with("$b/") || b.starts_with("$a/") {
+            return invalid(mut form, 3, "Content directories must not overlap.")
+        }
+    }
+    site.editor = parse_words(v[4]) ?? return invalid(mut form, 4, "Use an editor name or JSON argument list.")
+    site.timezone = v[5].trim()
+    let _ = time.load_system(site.timezone) ?? return invalid(mut form, 5, "Unknown timezone. Try Europe/Copenhagen or UTC.")
+    site.source = v[6].clone()
+    site.notes = setup_path(v[7], site.root, user)
+    site.assets = setup_path(v[8], site.root, user)
+    if site.source != "hugo" && !setup_dir(site.notes) { return invalid(mut form, 7, "Choose an existing notes directory.") }
+    if !site.assets.is_empty() && !setup_dir(site.assets) { return invalid(mut form, 8, "Choose an existing assets directory.") }
+    site.image_format = v[9].clone()
+    site.image_width = std.num.parse_u64(v[10]) ?? 0
+    site.image_quality = std.num.parse_u64(v[11]) ?? 0
+    if site.image_width < 1 || site.image_width > 16384 { return invalid(mut form, 10, "Width must be 1–16384.") }
+    if site.image_quality < 1 || site.image_quality > 100 { return invalid(mut form, 11, "Quality must be 1–100.") }
+    site.author = v[12].clone()
+    site.image = v[13].clone()
+    site.article_fields = parse_fields(v[14]) ?? return invalid(mut form, 14, "Check field syntax.")
+    site.micro_fields = parse_fields(v[15]) ?? return invalid(mut form, 15, "Check field syntax.")
+    if !valid_fields(site.article_fields) { return invalid(mut form, 14, "Invalid, duplicate or reserved article field.") }
+    if !valid_fields(site.micro_fields) { return invalid(mut form, 15, "Invalid, duplicate or reserved micro field.") }
+    site.publishing.preview_port = std.num.parse_u64(v[16]) ?? 0
+    if site.publishing.preview_port == 0 || site.publishing.preview_port > 65535 { return invalid(mut form, 16, "Port must be 1–65535.") }
+    site.publishing.branch = v[17].trim()
+    site.publishing.commit = v[18] == "true"
+    site.publishing.push = v[19] == "true"
+    site.publishing.remote = v[20].trim()
+    if (site.publishing.commit || site.publishing.push) && site.publishing.branch.is_empty() {
+        return invalid(mut form, 17, "Git writes require an explicit branch.")
+    }
+    if site.publishing.push && (site.publishing.remote.is_empty() || site.publishing.remote.starts_with("-") ||
+        site.publishing.remote.contains(":") || site.publishing.remote.contains("/")) {
+        return invalid(mut form, 20, "Choose a valid Git remote.")
+    }
+    site.publishing.method = v[21].clone()
+    site.publishing.target = v[22].trim()
+    site.publishing.port = std.num.parse_u64(v[23]) ?? 0
+    if site.publishing.port == 0 || site.publishing.port > 65535 { return invalid(mut form, 23, "Port must be 1–65535.") }
+    site.publishing.delete = v[24] == "true"
+    site.publishing.script = parse_words(v[25]) ?? return invalid(mut form, 25, "Use a script path or JSON argument list.")
+    site.publishing.required = parse_words(v[26]) ?? return invalid(mut form, 26, "Use a filename or JSON list.")
+    if site.publishing.required.is_empty() { return invalid(mut form, 26, "At least one output file is required.") }
+    for file in site.publishing.required {
+        if file.is_empty() || file.starts_with("/") || file.split("/").contains("..") { return invalid(mut form, 26, "Use relative output files.") }
+    }
+    site.publishing.layout_dir = setup_path(v[27], site.root, user)
+    site.taxonomies = Taxonomies { categories: v[28] == "true", tags: v[29] == "true",
+        multiple: v[30] == "true", required: v[31] == "true", default_category: v[32].trim() }
+    if !site.taxonomies.categories && (site.taxonomies.required || !site.taxonomies.default_category.is_empty()) {
+        return invalid(mut form, 28, "Enable categories or clear the requirement and default.")
+    }
+    if v[32].contains(",") { return invalid(mut form, 32, "Enter one category.") }
+    if !site.publishing.layout_dir.is_empty() && !setup_dir(site.publishing.layout_dir) { return invalid(mut form, 27, "Check layout directory.") }
+    let error = target_error(site)
+    if !error.is_empty() { return invalid(mut form, if site.publishing.method == "script" { 25 } else { 22 }, error) }
+    if !valid_site(site) { return invalid(mut form, 0, "Invalid site settings.") }
+    true
+}
+
+pub fn store_setup(home: str, original: str, cfg: Config) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(home, "config.json")
+    if !std.sys.Fs.exists(home)? {
+        let parent = std.path.parent(home) ?? return "Invalid configuration path."
+        std.sys.Fs.make_dir_all(parent)?
+        std.sys.Fs.create_dir_mode(home, 448u32)?
+    }
+    let .Some(lock) = std.sys.Fs.try_lock_path(std.path.join(home, "publish.lock"))? else { return "Another operation is running." }
+    defer std.sys.Fs.Lock.release(move lock)
+    if original.is_empty() {
+        if std.sys.Fs.exists(path)? { return "Settings changed. Reopen setup." }
+    } else {
+        let current = repair_read(path) ?? return "Cannot verify settings. Reopen setup."
+        if current != original { return "Settings changed. Reopen setup." }
+        let dir = std.path.join(home, "backups")
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448u32)? }
+        if std.sys.Fs.lstat(dir)?.kind != .Dir { return "Unsafe backup directory." }
+        let backup = std.path.join(dir, "config-${digest(original)}.json")
+        if !std.sys.Fs.exists(backup)? {
+            let file = std.sys.AtomicFile.create(backup, 384u32)?
+            file.write_all(original) catch {
+                e => {
+                    std.sys.AtomicFile.abort(move file)
+                    fail e
+                },
+            }
+            std.sys.AtomicFile.commit(move file)?
+        }
+        let saved = repair_read(backup) ?? return "Cannot verify settings backup."
+        if saved != original { return "Settings backup differs. Save cancelled." }
+        let latest = repair_read(path) ?? return "Cannot recheck settings."
+        if latest != original { return "Settings changed. Reopen setup." }
+    }
+    save_config(path, cfg)?
+    ""
+}

@@ -2,7 +2,7 @@ namespace skjald
 
 priv fn fixture() -> Screen {
     let posts: Vec<Post> = [
-        Post { path: "one.md", title: "First post", micro: false, draft: true, search_text: "first post\næble", excerpt: "Æble" },
+        Post { path: "one.md", title: "First post", micro: false, draft: true, search_text: "first post\næble", body: "Æble" },
         Post { path: "two.md", title: "Short note", micro: true, search_text: "short note" },
     ]
     let totals = summary(posts)
@@ -24,6 +24,10 @@ test "calendar groups events and navigates leap days, months and drafts" {
     s.posts[1].date = "2024-02-28T23:30:00-0200"
     s.posts[1].expires = "2024-03-01T10:00:00Z"
     s.cal = calendar(s.posts, time.TimeZone.utc(), "UTC", std.time.parse_rfc3339("2024-02-29T00:00:00Z")?)
+    index_status(mut s.posts, s.cal)
+    assert matches_post(s.posts[1], post_filter("status:scheduled"))
+    assert !matches_post(s.posts[0], post_filter("status:published"))
+    assert s.cal.upcoming.len() == 2
     key(mut s, 'C')
     assert s.visible.len() == 2 && s.cal.entries[1].status == "Scheduled"
     let app = tui.TestApp.new<u8>(96, 24)
@@ -198,7 +202,7 @@ test "cover lookup stays beside the post and filters remote links" {
         let posts: Vec<Post> = []
         scan("/blog", false, "", mut posts)?
         assert posts[0].cover == "/blog/local.jpg"
-        assert excerpt_text(posts[0]) == "Text"
+        assert reading_text(posts[0], true, 4096) == "Text"
         for ref in ["../outside.jpg", "https://example.org/local.jpg", "%2e%2e%2foutside.jpg"] {
             std.sys.write_text("/blog/demo.md", "---\ntitle: Demo\nimage: $ref\n---\nText")?
             posts.clear()
@@ -233,6 +237,43 @@ test "dashboard, filters, details and responsive layout" {
     assert app.contains("resize")
 }
 
+test "reader preserves paragraphs, common Markdown and literal code" {
+    let s = fixture()
+    s.posts[0].body = "## Æbler\n\nA **bold** and *soft* [link](https://example.org).\n\n- Fruit\n> Hello\n```\n**code**\n```\nmy_file_name"
+    key(mut s, terminal.KEY_PAGE_DOWN)
+    prepare_reader(mut s, 100, 24)
+    assert s.reader.blocks[0].text == "Æbler" && s.reader.blocks[0].spans[0].style.bold
+    assert s.reader.blocks[1].text.is_empty()
+    assert s.reader.blocks[2].text == "A bold and soft link."
+    assert s.reader.blocks[2].spans[1].style.bold && s.reader.blocks[2].spans[3].style.italic
+    assert s.reader.blocks[2].spans[5].style.underline
+    assert s.reader.blocks[4].text == "• Fruit" && s.reader.blocks[5].text == "│ Hello"
+    assert s.reader.blocks[6].text == "**code**" && s.reader.blocks[7].text == "my_file_name"
+}
+
+test "reader scrolls beyond the former byte cut and keeps the selected post" {
+    let s = fixture()
+    let raw = "---\ntitle: Long\n---\n"
+    for i in 0..72u64 { raw.push("Paragraph $i · more words\n\n") }
+    raw.push("End of article")
+    metadata(raw, mut s.posts[0])
+    key(mut s, terminal.KEY_PAGE_DOWN)
+    prepare_reader(mut s, 48, 12)
+    key(mut s, terminal.KEY_PAGE_DOWN)
+    assert s.reader.offset == 6 && s.cursor == 0
+    key(mut s, 'G')
+    let app = tui.TestApp.new<u8>(48, 12)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("End of article") && !app.contains("Excerpt")
+    key(mut s, terminal.KEY_TAB)
+    assert s.post_info
+    key(mut s, terminal.KEY_TAB)
+    key(mut s, 'g')
+    assert s.reader.offset == 0
+    key(mut s, terminal.KEY_ESCAPE)
+    assert !s.detail && s.cursor == 0
+}
+
 test "live full-text search, Unicode backspace and escape" {
     let s = fixture()
     key(mut s, '/')
@@ -258,6 +299,88 @@ test "help and switch site" {
     key(mut s, 'j')
     key(mut s, terminal.KEY_ENTER)
     assert s.next_site == "other"
+}
+
+test "dashboard reads branch and changes from one Git status" {
+    let header = "# branch.oid (initial)\n# branch.head feature/setup\n# branch.upstream origin/main\n# branch.ab +? -?\n"
+    let clean = parse_dashboard_git(header)
+    assert clean.branch == "feature/setup" && clean.status == "clean"
+    assert parse_dashboard_git("$header? new file\n").status == "modified"
+    assert parse_dashboard_git("${header}1 .M tracked\n").status == "modified"
+    assert parse_dashboard_git("# branch.head (detached)\n").branch == "HEAD"
+    assert parse_dashboard_git("").status == "unavailable"
+}
+
+test "command palette respects context and keeps publication behind review" {
+    let s = fixture()
+    s.has_micro = false
+    let _ = handle(mut s, .Key { code: 'p', kind: terminal.KEY_PRESS, mods: terminal.MOD_CTRL })
+    assert s.commands.active
+    for action in s.commands.items { assert !fold(action).contains("micro") }
+    for c in "publish".chars() { key(mut s, c) }
+    assert s.commands.items.len() == 1
+    key(mut s, terminal.KEY_ENTER)
+    assert !s.commands.active && s.review == "publish" && s.operation.is_empty()
+    key(mut s, 16)
+    assert !s.commands.active
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 16)
+    for c in "drafts".chars() { key(mut s, c) }
+    key(mut s, terminal.KEY_ENTER)
+    assert s.focus && s.section == 3 && s.visible.len() == 1
+    key(mut s, 16)
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.section == 3 && !s.commands.active
+}
+
+test "recent order preserves post indices when filtering and switching back" {
+    let s = fixture()
+    s.modified = [1, 0]
+    key(mut s, 'o')
+    assert s.visible[0] == 1 && s.recent
+    s.query = "status:draft"
+    filter_posts(mut s)
+    assert s.visible.len() == 1 && s.visible[0] == 0
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 'o')
+    assert s.visible[0] == 0 && !s.recent
+}
+
+test "metadata filters combine across YAML TOML and JSON" {
+    for raw in [
+        "---\ntitle: Note\nauthor: Anne B\ntags: [Æble, pear]\ncategories:\n  - Food\ndate: 2025-02-01\n---\n",
+        "+++\ntitle='Note'\nauthor='Anne B'\ntags=['Æble','pear']\ncategory='Food'\ndate='2025-02-01'\n+++\n",
+        "{\"title\":\"Note\",\"authors\":[\"Anne B\"],\"tags\":[\"Æble\",\"pear\"],\"categories\":[\"Food\"],\"date\":\"2025-02-01\"}",
+    ] {
+        let p = Post { path: "note.md", micro: false, search_text: "coast and waves" }
+        metadata(raw, mut p)
+        assert matches_post(p, post_filter("tag:æble tag:pear category:food author:\"Anne B\" date:2025-02 coast"))
+        assert !matches_post(p, post_filter("tag:coast"))
+        assert !matches_post(p, post_filter("author:ann"))
+        assert !matches_post(p, post_filter("date:2026"))
+    }
+}
+
+test "file actions require a selected post and trash needs exact typed approval" {
+    let s = fixture()
+    key(mut s, 'x')
+    assert s.operation.is_empty()
+    key(mut s, 'l')
+    key(mut s, 'O')
+    assert s.operation == "reveal-post"
+    key(mut s, 'x')
+    assert s.operation == "review-trash"
+    s.operation = ""
+    s.trash = TrashReview { token: "test" }
+    key(mut s, terminal.KEY_ENTER)
+    assert s.operation.is_empty()
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.trash.token.is_empty()
+    s.trash = TrashReview { token: "test" }
+    for c in "TRASH".chars() { key(mut s, c) }
+    assert s.operation.is_empty()
+    key(mut s, terminal.KEY_ENTER)
+    assert s.operation == "trash-post"
 }
 
 test "theme and icon settings" {

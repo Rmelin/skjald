@@ -1,0 +1,192 @@
+namespace skjald
+
+// Keep Markdown rendering local to the selected post. Never forward escape
+// sequences or open URLs while navigating the dashboard.
+@derive(Copy)
+pub struct ReadingSpan {
+    start: u64,
+    end: u64,
+    style: tui.Style,
+}
+
+pub struct ReadingBlock {
+    text: str = "",
+    spans: Vec<ReadingSpan> = [],
+}
+
+@derive(Copy)
+pub struct ReadingLine {
+    block: u64,
+    start: u64,
+    end: u64,
+    span: u64,
+}
+
+pub struct Reader {
+    path: str = "",
+    width: u64 = 0,
+    page: u64 = 1,
+    offset: u64 = 0,
+    blocks: Vec<ReadingBlock> = [],
+    lines: Vec<ReadingLine> = [],
+}
+
+pub fn reading_text(post: Post, hide_cover: bool, limit: u64) -> str {
+    let end = post.body.floor_char_boundary(std.num.min(post.body.len(), limit))
+    let body = post.body[0..end].trim()
+    if body.is_empty() { return "No text to preview." }
+    if !hide_cover || post.cover.is_empty() { return body }
+    let at = body.find("![") ?? return body
+    let link = body.find_from("](", at + 2) ?? return body
+    let close = body.find_from(")", link + 2) ?? return body
+    let leaf = std.path.file_name(post.cover) ?? return body
+    let target = body[link+2..close].clone().split(" \"")[0].clone()
+    let decoded = ""
+    std.enc.push_percent_decode(mut decoded, target) ?? return body
+    if decoded != leaf { return body }
+    "${body[0..at]}${body[close+1..]}".trim()
+}
+
+priv fn add_span(mut block: ReadingBlock, text: str, style: tui.Style) {
+    if text.is_empty() { return }
+    let start = block.text.len()
+    block.text.push(text)
+    block.spans.push(ReadingSpan { start, end: block.text.len(), style })
+}
+
+priv fn inline_text(mut block: ReadingBlock, text: str, base: tui.Style, p: Palette, matcher: regex.Matcher) {
+    let at: u64 = 0
+    loop {
+        let .Some(match_span) = regex.find_at(matcher, text, at) else { break }
+        let token = text[match_span.lo..match_span.hi].clone()
+        add_span(mut block, text[at..match_span.lo], base)
+        let style = base
+        let cut: u64 = 1
+        let label = ""
+        if token.starts_with("[") || token.starts_with("![") {
+            let image = token.starts_with("!")
+            let stop = token.find("](") ?? token.len()
+            label = token[(if image { 2u64 } else { 1u64 })..stop].clone()
+            if label.is_empty() { label = if image { "[Image]" } else { token.clone() } }
+            style.foreground = if image { p.muted } else { p.blue }
+            style.underline = !image
+            style.italic = image
+        } else {
+            if token.starts_with("**") || token.starts_with("__") { style.bold = true
+                cut = 2
+            } else if token.starts_with("~~") { style.strike = true
+                cut = 2
+            } else if token.starts_with("`") { style.foreground = p.green
+                style.background = p.panel
+            } else { style.italic = true }
+            label = token[cut..token.len()-cut].clone()
+        }
+        // Underscores within names such as my_file_name are literal.
+        if token.starts_with("_") && ((match_span.lo > 0 && std.text.is_ascii_alnum(text.byte(match_span.lo - 1))) ||
+            (match_span.hi < text.len() && std.text.is_ascii_alnum(text.byte(match_span.hi)))) {
+            add_span(mut block, token, base)
+        } else { add_span(mut block, label, style) }
+        at = match_span.hi
+    }
+    add_span(mut block, text[at..], base)
+}
+
+pub fn layout_reading(post: Post, p: Palette, width: u64, limit: u64, cover: bool) -> Reader {
+    let reader = Reader { path: post.path.clone(), width }
+    let max_bytes = if limit == 0 { post.body.len() } else { std.num.max(4096u64, width * limit * 4) }
+    let source = reading_text(post, cover, max_bytes)
+    let inline: Option<regex.Matcher> = try regex.Matcher.compile(r"`[^`]+`|!?\[[^\]]*\]\(([^()]|\([^()]*\))+\)|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*]+\*|_[^_]+_", .{})
+    let fence = ""
+    for raw in source.lines() {
+        if limit > 0 && reader.lines.len() >= limit { break }
+        let text = printable(raw.replace("\t", "    "))
+        let trimmed = text.trim()
+        if !fence.is_empty() {
+            if trimmed.starts_with(fence) { fence = ""
+                continue
+            }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = trimmed[0..3].clone()
+            continue
+        } else if trimmed == "<!--more-->" { continue }
+        let block = ReadingBlock {}
+        let style = tui.Style { foreground: p.text }
+        if !fence.is_empty() {
+            add_span(mut block, text, tui.Style { foreground: p.green, background: p.panel })
+        } else {
+            if text.starts_with("#") {
+                let hashes = text.find(" ") ?? 0
+                if hashes > 0 && hashes <= 6 && text[0..hashes].clone().replace("#", "").is_empty() {
+                    style.bold = true
+                    style.foreground = p.accent
+                    text = text[hashes+1..].clone()
+                }
+            } else if text.starts_with("> ") {
+                style.italic = true
+                style.foreground = p.blue
+                text = "│ ${text[2..]}"
+            } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
+                let indent = text.find(trimmed) ?? 0
+                text = "${text[0..indent]}• ${trimmed[2..]}"
+            } else if trimmed == "---" || trimmed == "***" {
+                text = "────────"
+                style.foreground = p.muted
+            }
+            if inline is .Some(matcher) { inline_text(mut block, text, style, p, matcher) }
+            else { add_span(mut block, text, style) }
+        }
+        let cursor: u64 = 0
+        let span: u64 = 0
+        while cursor <= block.text.len() {
+            let row = ui.tokens.next_wrapped_line(block.text, width, mut cursor)
+            while span < block.spans.len() && block.spans[span].end <= row.start { span += 1 }
+            reader.lines.push(ReadingLine { block: reader.blocks.len(), start: row.start, end: row.end, span })
+            if limit > 0 && reader.lines.len() >= limit { break }
+        }
+        reader.blocks.push(move block)
+    }
+    reader
+}
+
+pub fn draw_reading(reader: Reader, mut v: tui.View<u8>, count: u64) {
+    for i in reader.offset..std.num.min(reader.lines.len(), reader.offset + count) {
+        let row = reader.lines[i]
+        let block = reader.blocks[row.block]
+        v.rich(.{ width: .Fill, height: .Fixed { cells: 1 } }) { mut v =>
+            for j in row.span..block.spans.len() {
+                let span = block.spans[j]
+                if span.start >= row.end { break }
+                let start = std.num.max(span.start, row.start)
+                let end = std.num.min(span.end, row.end)
+                v.span(block.text[start..end], span.style)
+            }
+        }
+    }
+}
+
+pub fn prepare_reader(mut s: Screen, cols: u64, rows: u64) {
+    if !s.detail || s.cursor >= s.visible.len() || cols < 32 || rows < 8 { return }
+    let post = s.posts[s.visible[s.cursor]]
+    let width = std.num.min(cols - 4, 88u64)
+    if s.reader.path != post.path || s.reader.width != width {
+        let previous = if s.reader.path == post.path { s.reader.offset } else { 0u64 }
+        s.reader = layout_reading(post, palette(s.theme), width, 0, false)
+        s.reader.offset = previous
+    }
+    s.reader.page = rows - 6
+    let last = s.reader.lines.len() - std.num.min(s.reader.lines.len(), s.reader.page)
+    s.reader.offset = std.num.min(last, s.reader.offset)
+}
+
+pub fn scroll_reading(mut reader: Reader, code: u32) -> bool {
+    let last = reader.lines.len() - std.num.min(reader.lines.len(), reader.page)
+    let step = if code == terminal.KEY_PAGE_DOWN || code == terminal.KEY_PAGE_UP { reader.page } else { 1u64 }
+    if code == 'g' { reader.offset = 0 }
+    else if code == 'G' { reader.offset = last }
+    else if code == 'j' || code == terminal.KEY_DOWN || code == terminal.KEY_PAGE_DOWN {
+        reader.offset = std.num.min(last, reader.offset + step)
+    } else if code == 'k' || code == terminal.KEY_UP || code == terminal.KEY_PAGE_UP {
+        reader.offset -= std.num.min(step, reader.offset)
+    } else { return false }
+    true
+}

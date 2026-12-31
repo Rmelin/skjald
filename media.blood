@@ -66,6 +66,9 @@ pub fn media_key(mut s: Screen, code: u32) -> tui.Action {
             input_key(mut s.library.query, code)
             search_media(mut s.library)
         }
+    } else if code == 'I' && !s.fixes.active {
+        s.operation = "audit"
+        return .Quit
     } else if lib.expanded && code == terminal.KEY_ESCAPE { s.library.expanded = false }
     else if code == 'q' || code == terminal.KEY_ESCAPE { s.library = Library {} }
     else if code == ' ' { s.previews = !s.previews

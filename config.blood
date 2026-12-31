@@ -24,7 +24,17 @@ pub struct DraftField {
 }
 
 @derive(std.Json)
+pub struct Taxonomies {
+    categories: bool = true,
+    tags: bool = true,
+    multiple: bool = true,
+    required: bool = false,
+    default_category: str = "",
+}
+
+@derive(std.Json)
 pub struct Site {
+    taxonomies: Taxonomies = Taxonomies {},
     name: str,
     root: str,
     articles: str,
@@ -58,6 +68,9 @@ pub fn lookup(cfg: Config, name: str) -> Option<Site> {
 }
 
 pub fn valid_site(site: Site) -> bool {
+    let tax = site.taxonomies
+    if !tax.categories && (tax.required || !tax.default_category.is_empty()) { return false }
+    if tax.default_category.contains(",") || printable(tax.default_category) != tax.default_category { return false }
     if !valid_fields(site.article_fields) || !valid_fields(site.micro_fields) { return false }
     if site.source != "hugo" && site.source != "markdown" && site.source != "obsidian" { return false }
     if site.source != "hugo" && !site.notes.starts_with("/") { return false }
@@ -94,6 +107,10 @@ pub fn valid_fields(fields: Vec<DraftField>) -> bool {
 
 pub fn load_config(path: str) -> Option<Config> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) ?? return .None
+    parse_config(text)
+}
+
+pub fn parse_config(text: str) -> Option<Config> {
     let cfg = std.json.decode<Config>(text) ?? return .None
     let names: Set<str> = Set.new()
     for site in cfg.sites {

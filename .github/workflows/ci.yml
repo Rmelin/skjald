@@ -55,6 +55,10 @@ jobs:
           magick -version
           hugo version
           python3 tests/preview.py
+          python3 tests/setup.py
+          python3 tests/workflow.py
+          python3 tests/taxonomy.py
+          python3 tests/quarantine.py
           python3 tests/kitty.py
           python3 tests/repairs.py
           python3 tests/schedule.py

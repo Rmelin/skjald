@@ -76,6 +76,13 @@ def check(base, program, term):
 
     try:
         cover = image()
+        os.write(master, b"lx")
+        review = read_until(b"TRASH")
+        assert b"\x1b[?1049l" not in review
+        if program == "Rex":
+            assert b"\x1b[?2026h" not in review
+        os.write(master, b"\x1b")
+        image()
         os.write(master, b"M")
         pane = image(needs_delete=True)
         os.write(master, b"\r")
@@ -117,7 +124,7 @@ if __name__ == "__main__":
         base = Path(directory)
         blog = base / "blog"
         blog.mkdir()
-        (blog / "index.md").write_text("---\ntitle: Test\nimage: sky.png\n---\nBody")
+        (blog / "test.md").write_text("---\ntitle: Test\nimage: sky.png\n---\nBody")
         subprocess.run(["magick", "-size", "800x500", "plasma:fractal", str(blog / "sky.png")], check=True)
         site = dict(name="test", root=directory, articles=str(blog), micro="")
         (base / "config.json").write_text(json.dumps(dict(active="test", sites=[site])))

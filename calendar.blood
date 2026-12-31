@@ -16,7 +16,7 @@ pub struct Calendar {
     zone: str = "",
     entries: Vec<Entry> = [],
     omitted: u64 = 0,
-    next: str = "",
+    upcoming: Vec<str> = [],
     mode: str = "",
     input: str = "",
 }
@@ -75,8 +75,8 @@ pub fn calendar(posts: Vec<Post>, zone: time.TimeZone, name: str, now: std.time.
     cal.entries.sort_by_key { entry => entry.at }
     for entry in cal.entries {
         if entry.valid_window && (entry.status == "Scheduled" || entry.status == "Expires") && !posts[entry.index].draft {
-            cal.next = "${entry.day} ${entry.clock} ${entry.status} · ${post_label(posts[entry.index])}"
-            break
+            cal.upcoming.push("${entry.day} ${entry.clock} ${entry.status} · ${post_label(posts[entry.index])}")
+            if cal.upcoming.len() == 2 { break }
         }
     }
     cal
@@ -174,7 +174,8 @@ priv fn draw_month(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, wide: 
 
 priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
     let cal = s.cal
-    line(mut v, " ${cal.day} · ${s.visible.len()} events", p.accent, p.panel, true)
+    let unit = if s.visible.len() == 1 { "event" } else { "events" }
+    line(mut v, " ${cal.day} · ${s.visible.len()} $unit", p.accent, p.panel, true)
     let start = (s.cursor / space) * space
     let i: u64 = 0
     for event in cal.entries {
@@ -196,7 +197,10 @@ priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
     if !s.visible.is_empty() && i + 5 < space && s.cursor < s.visible.len() {
         let post = s.posts[s.visible[s.cursor]]
         line(mut v, " ${post_label(post)}", p.accent, p.base, true)
-        v.text(printable(post.excerpt), .{ width: .Fill, height: .Fixed { cells: 3 }, wrap: true, foreground: p.text })
+        let width = v.width().to_u64()
+        let inset = if width >= 100 { 61u64 } else if width >= 66 { 24u64 } else { 4u64 }
+        let reader = layout_reading(post, p, width - inset, 3, false)
+        draw_reading(reader, mut v, 3)
         line(mut v, " Enter details · e edit · S schedule", p.muted, p.base, false)
     }
 }

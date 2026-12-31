@@ -1,0 +1,89 @@
+namespace skjald
+
+// Keep normalized metadata separate from body text, so a mention in prose
+// cannot match a tag or author filter.
+pub fn yaml_terms(doc: yaml.Doc, root: yaml.NodeId, key: str, mut out: Vec<str>) {
+    let .Some(id) = doc.get(root, key) else { return }
+    if doc.as_str(id) is .Some(value) { out.push(value.clone())
+        return
+    }
+    for i in 0..doc.child_count(id) {
+        let .Some(child) = doc.at(id, i) else { continue }
+        if doc.as_str(child) is .Some(value) { out.push(value.clone()) }
+    }
+}
+
+pub fn json_terms(doc: std.json.Cursor, key: str, mut out: Vec<str>) {
+    let field = doc.field(key) ?? return
+    if (try field.as_str()) is .Ok(value) { out.push(value.clone())
+        return
+    }
+    let values = field.decode<Vec<str>>() ?? return
+    for value in values { out.push(value.clone()) }
+}
+
+pub struct PostFilter {
+    text: str = "",
+    tags: Vec<str> = [],
+    categories: Vec<str> = [],
+    authors: Vec<str> = [],
+    date: str = "",
+    status: str = "",
+}
+
+pub fn post_filter(raw: str) -> PostFilter {
+    let text = fold(raw)
+    if !text.contains(":") { return PostFilter { text: move text } }
+    let f = PostFilter {}
+    let quoted = false
+    let word = ""
+    for c in "$text ".chars() {
+        if c == '"' { quoted = !quoted }
+        else if c != ' ' || quoted { std.text.push_char(mut word, c) }
+        else if !word.is_empty() {
+            let at = word.find(":") ?? word.len()
+            let key = word[0..at].clone()
+            let value = if at < word.len() { word[at+1..].clone() } else { "" }
+            if at < word.len() && key == "tag" { f.tags.push(move value) }
+            else if at < word.len() && key == "category" { f.categories.push(move value) }
+            else if at < word.len() && key == "author" { f.authors.push(move value) }
+            else if at < word.len() && key == "date" { f.date = move value }
+            else if at < word.len() && key == "status" { f.status = move value }
+            else {
+                if !f.text.is_empty() { f.text.push(" ") }
+                f.text.push(word)
+            }
+            word = ""
+        }
+    }
+    if quoted { return PostFilter { text: move text } }
+    f
+}
+
+pub fn index_status(mut posts: Vec<Post>, cal: Calendar) {
+    for entry in cal.entries {
+        if !entry.expiry && entry.valid_window && !posts[entry.index].draft {
+            posts[entry.index].status = std.text.ascii_lower_str(entry.status)
+        }
+    }
+}
+
+priv fn term_match(values: Vec<str>, query: str) -> bool {
+    for value in values { if fold(value) == query { return true } }
+    false
+}
+
+pub fn matches_post(p: Post, f: PostFilter) -> bool {
+    if !f.date.is_empty() && !p.date.starts_with(f.date) { return false }
+    if f.status == "warning" {
+        if p.issue.is_empty() { return false }
+    } else if !f.status.is_empty() {
+        if p.draft {
+            if f.status != "draft" { return false }
+        } else if p.status != f.status { return false }
+    }
+    for tag in f.tags { if !term_match(p.tags, tag) { return false } }
+    for category in f.categories { if !term_match(p.categories, category) { return false } }
+    for author in f.authors { if !term_match(p.authors, author) { return false } }
+    f.text.is_empty() || p.search_text.contains(f.text)
+}

@@ -1,6 +1,6 @@
 namespace skjald
 
-pub const VERSION: str = "0.1.0-alpha.1"
+pub const VERSION: str = "0.1.0-alpha.2"
 
 @derive(cli.Command)
 pub struct Args {
@@ -53,7 +53,7 @@ pub fn printable(value: str) -> str {
     text
 }
 
-pub fn execute(args: Args, home: str) -> u8
+pub fn execute(args: Args, home: str, now: std.time.Timestamp = std.time.Timestamp { ns: 0 }) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     let a = args.words
     let n = a.len()
@@ -117,11 +117,18 @@ pub fn execute(args: Args, home: str) -> u8
     if !((n == 1 && (op == "status" || op == "doctor" || op == "list")) ||
         (op == "search" && n == 2 && !sub.is_empty())) { return problem(usage()) }
     let .Some(site) = lookup(cfg, cfg.active) else { return problem("Register a site with skjald site add.") }
-    let .Ok(posts) = try collect(site, sub, args.micro) else { return problem("Cannot read content for ${site.name}. Check $path.") }
+    let filter = post_filter(sub)
+    let .Ok(posts) = try collect(site, "", args.micro) else { return problem("Cannot read content for ${site.name}. Check $path.") }
     inspect_posts(home, site, mut posts)
+    if !filter.status.is_empty() {
+        let zone = time.load_system(site.timezone) ?? return problem("Invalid site timezone.")
+        let cal = calendar(posts, zone, site.timezone, now)
+        index_status(mut posts, cal)
+    }
     if op == "list" || op == "search" {
         for p in posts {
             if args.drafts && !p.draft { continue }
+            if op == "search" && !matches_post(p, filter) { continue }
             let kind = if p.micro { "micro" } else { "article" }
             let flag = if !p.issue.is_empty() { "!" } else if p.draft { "draft" } else { "-" }
             std.sys.Stdio.write_out("$kind\t$flag\t${printable(p.date)}\t${printable(p.title)}\t${printable(p.path)}\n")?
@@ -219,7 +226,7 @@ pub fn dispatch(args: Args, home: str) -> u8
         args.description.is_some() || args.publish.is_some() || args.expires.is_some()) {
         return problem("Draft options require new or micro.")
     }
-    if !creating && op != "edit" && !syncing && !operation { return execute(args, home)? }
+    if !creating && op != "edit" && !syncing && !operation { return execute(args, home, std.sys.Clock.wall())? }
     let count: u64 = if operation { 1 } else { 2 }
     if (!syncing && args.words.len() != count) || args.drafts || args.micro { return problem(usage()) }
     let .Some(cfg) = load_config(std.path.join(home, "config.json")) else { return problem("Check config.json or run skjald init.") }
@@ -236,7 +243,7 @@ pub fn dispatch(args: Args, home: str) -> u8
     let result = if creating {
         let draft = Draft {
             micro: op == "micro", text: args.words[1].clone(), slug: args.slug.clone() ?? "",
-            description: args.description.clone() ?? "", tags: args.tags.clone() ?? "", categories: args.categories.clone() ?? "",
+            description: args.description.clone() ?? "", tags: args.tags.clone() ?? "", categories: args.categories.clone() ?? site.taxonomies.default_category.clone(),
             publish: args.publish.clone() ?? "", expires: args.expires.clone() ?? "",
             image: args.image.clone() ?? "",
             fields: args.field.clone(),
@@ -256,14 +263,21 @@ pub fn dispatch(args: Args, home: str) -> u8
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let argv = std.os.args()
     if argv.contains("--help") || argv.contains("-h") || argv.contains("--version") {
-        let text = if argv.contains("--version") { "skjald $VERSION\n" } else { usage() }
+        let text = if argv.contains("--version") { "skjald $VERSION\n" } else { "${usage()}skjald setup                 Configure the first or active site in a terminal\n" }
         std.sys.Stdio.write_out(text) ?? return 1
         return 0
     }
     let home = std.sys.Env.var("SKJALD_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".config/skjald")
     if !home.starts_with("/") { return problem("Set SKJALD_HOME to an absolute path.") }
-    if argv.is_empty() && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {
+    let setup = argv.len() == 1 && argv[0] == "setup"
+    if setup && (!std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) { return problem("Setup requires an interactive terminal.") }
+    if (argv.is_empty() || setup) && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {
         provide { std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks } {
+            if setup {
+                let outcome = setup_session(home, false, "mocha")
+                if !outcome.error.is_empty() { return problem(printable(outcome.error)) }
+                return 0
+            }
             return dashboard(home)
         }
     }

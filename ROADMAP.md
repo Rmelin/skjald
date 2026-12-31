@@ -1,5 +1,23 @@
 # skjald roadmap
 
+## 0.1.0-alpha.2 — Setup and dashboard (in development)
+
+- Detect Hugo sections on first run and add or edit sites from Settings.
+- Review paths, editor, source, image settings, draft fields and publishing
+  options before saving. Back up existing settings and reject stale edits.
+- Exercise first run, cancellation and configuration changes in tmux.
+- Run Git status alongside the content scan. Read file modification times
+  only when switching to recently edited posts.
+- Find actions with `Ctrl+P`, show upcoming events and combine date, tag,
+  category, author and status filters in the dashboard and CLI.
+- Review YAML metadata changes, pin favorite posts and sites, compare site
+  totals and inspect possible unused images and duplicates on demand.
+- Browse categories and tags, configure each site and review batch edits,
+  merges and tag conversions with backups and undo.
+- Preview audit candidates and distinguish shared images from duplicates
+  inside each library. Require separate confirmation for moving, restoring
+  and permanently removing a quarantined file.
+
 ## 0.1.0-alpha.1 — Private preview
 
 - Run the complete test suite on macOS 15 ARM64 and Ubuntu 24.04 ARM64
@@ -19,7 +37,7 @@ The macOS job also exercises terminal graphics, Hugo and simulated publishing.
 ## 0.0.8 — Initial source release
 
 This is the first source release. The earlier development milestones are
-grouped here by feature. Build instructions and usage are in the [README](README.md).
+grouped here by feature. Build instructions and usage are in the [user guide](docs/guide.md).
 
 | Area | Available now |
 | --- | --- |

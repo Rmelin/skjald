@@ -1,6 +1,7 @@
 namespace skjald
 
 pub struct Composer {
+    tax: Taxonomies = Taxonomies {},
     active: bool = false,
     micro: bool = false,
     review: bool = false,
@@ -11,9 +12,10 @@ pub struct Composer {
 }
 
 pub fn new_composer(s: Screen, micro: bool) -> Composer {
-    let form = Composer { active: true, micro,
+    let form = Composer { active: true, micro, tax: s.tax.clone(),
         fields: if micro { s.micro_fields.clone() } else { s.article_fields.clone() } }
     if micro { form.values = ["", "", "", "", "", "", ""] }
+    form.values[2] = s.tax.default_category.clone()
     for field in form.fields { form.values.push(field.value.clone()) }
     form
 }
@@ -48,8 +50,8 @@ pub fn compose_key(mut s: Screen, code: u32) -> tui.Action {
         return .Redraw
     }
     if s.form.review {
-        if code == terminal.KEY_DOWN || code == 'j' { s.form.field = (s.form.field + 1) % s.form.values.len() }
-        if code == terminal.KEY_UP || code == 'k' { s.form.field = (s.form.field + s.form.values.len() - 1) % s.form.values.len() }
+        if code == terminal.KEY_DOWN || code == 'j' { s.form.field = next_field(s.form.field, s.form.values.len(), 1, s.form.tax, 1) }
+        if code == terminal.KEY_UP || code == 'k' { s.form.field = next_field(s.form.field, s.form.values.len(), 1, s.form.tax, s.form.values.len()-1) }
         if code == terminal.KEY_ENTER || code == 'e' {
             s.form.save = true
             s.edit = code == 'e'
@@ -63,6 +65,10 @@ pub fn compose_key(mut s: Screen, code: u32) -> tui.Action {
             s.form.field = 0
             s.notice = "Enter a title or text first."
         } else {
+            s.notice = category_error(s.tax, terms(s.form.values[2]))
+            if !s.notice.is_empty() { s.form.field = 2
+                return .Redraw
+            }
             for i in 0..s.form.fields.len() {
                 let at = count - s.form.fields.len() + i
                 if s.form.fields[i].required && s.form.values[at].trim().is_empty() {
@@ -74,9 +80,9 @@ pub fn compose_key(mut s: Screen, code: u32) -> tui.Action {
             s.form.review = true
         }
     } else if code == terminal.KEY_DOWN || code == terminal.KEY_TAB {
-        s.form.field = (s.form.field + 1) % count
+        s.form.field = next_field(s.form.field, count, 1, s.form.tax, 1)
     } else if code == terminal.KEY_UP {
-        s.form.field = (s.form.field + count - 1) % count
+        s.form.field = next_field(s.form.field, count, 1, s.form.tax, count-1)
     } else {
         let i = s.form.field
         input_key(mut s.form.values[i], code)
@@ -90,7 +96,21 @@ pub fn terminal_input(mut s: Screen, ev: terminal.Event, rx: [u8]) -> tui.Action
         let end = start + span.len.to_u64()
         if end > rx.len() { return .None }
         let text = printable(std.text.from_utf8_lossy(rx[start..end]))
-        if s.library.active && s.library.typing {
+        if s.catalog.active {
+            if s.catalog.typing { s.catalog.input.push(text) }
+            else if s.catalog.searching { s.catalog.query.push(text)
+                filter_catalog(mut s.catalog, s.posts)
+            }
+        } else if s.meta.active {
+            let i = s.meta.field
+            if i != 5 { s.meta.values[i].push(text) }
+        } else if s.commands.active {
+            s.commands.query.push(text)
+            find_commands(mut s)
+        } else if s.setup.active {
+            let i = s.setup.field
+            if !s.setup.review && setup_text_field(i) { s.setup.values[i].push(text) }
+        } else if s.library.active && s.library.typing {
             s.library.query.push(text)
             search_media(mut s.library)
         } else if s.form.active && !s.form.review {
@@ -126,6 +146,7 @@ pub fn draw_form(form: Composer, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let page = rows - 6
     let start = (active / page) * page
     for i in start..std.num.min(start + page, count) {
+        if (i == 1 && !form.tax.tags) || (i == 2 && !form.tax.categories) { continue }
         let value = form.values[i].clone()
         let caret = if !form.review && i == active { "▏" } else { "" }
         if !form.micro && i == 7 && (value.is_empty() || form.review) {

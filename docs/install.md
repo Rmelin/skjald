@@ -14,7 +14,8 @@ and refuses to reuse an existing destination directory.
 
 ```sh
 platform=macos-arm64
-name="skjald-0.1.0-alpha.1-$platform"
+version=0.1.0-alpha.1  # Match the downloaded release.
+name="skjald-$version-$platform"
 (
   set -eu
   awk -v file="$name.tar.gz" '$2 == file' SHA256SUMS | shasum -a 256 -c -
@@ -106,7 +107,7 @@ On macOS with Homebrew, `brew install hugo imagemagick tmux rsync`
 provides the integration tools. On Linux check `magick -version`: some
 distributions package ImageMagick 6 without the `magick` executable.
 
-Continue with [Register a site](../README.md#register-a-site). Keep
+Continue with [Register a site](guide.md#register-a-site). Keep
 `SKJALD_HOME` outside site repositories. To remove a local installation,
 remove only the executable and the dedicated compiler directory you created.
 Keep your settings, repair backups and sync history until you have reviewed them.

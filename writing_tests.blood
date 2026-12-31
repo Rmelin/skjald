@@ -124,6 +124,6 @@ test "TOML and JSON front matter with custom fields and trailing Markdown" {
         assert p.title == "Året"
         assert p.draft
         assert p.date == "2026-03-29"
-        assert p.excerpt == "Body"
+        assert p.body == "Body"
     }
 }
