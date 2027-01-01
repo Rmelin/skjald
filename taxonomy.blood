@@ -14,6 +14,7 @@ pub fn next_field(index: u64, count: u64, tags: u64, tax: Taxonomies, step: u64)
 }
 
 pub struct Catalog {
+    da: bool = false,
     active: bool = false,
     tags: bool = false,
     label: str = "Categories",
@@ -35,9 +36,18 @@ pub struct Catalog {
     typing: bool = false,
     message: str = "",
     changes: u64 = 0,
+    panel: str = "",
+    help: bool = false,
+    scroll: u64 = 0,
+    report: Vec<str> = [],
+    years: Vec<str> = [],
+    year: u64 = 0,
+    expanded: bool = false,
+    quick: QuickQueue = QuickQueue {},
+    hints: CategoryHints = CategoryHints {},
 }
 
-priv fn post_terms(post: Post, tags: bool) -> Vec<str> {
+pub fn post_terms(post: Post, tags: bool) -> Vec<str> {
     let names: Vec<str> = []
     let source = if tags { post.tags.clone() } else { post.categories.clone() }
     for name in source {
@@ -76,7 +86,7 @@ pub fn catalog_for(posts: Vec<Post>, tags: bool) -> Catalog {
     c
 }
 
-priv fn term_text(names: Vec<str>) -> str {
+pub fn term_text(names: Vec<str>) -> str {
     let text = ""
     for name in names {
         if !text.is_empty() { text.push(", ") }
@@ -85,7 +95,7 @@ priv fn term_text(names: Vec<str>) -> str {
     text
 }
 
-priv fn catalog_move(mut at: u64, code: u32, count: u64) {
+pub fn catalog_move(mut at: u64, code: u32, count: u64) {
     if (code == 'j' || code == terminal.KEY_DOWN) && at+1 < count { at += 1 }
     if (code == 'k' || code == terminal.KEY_UP) && at > 0 { at -= 1 }
     if code == 'g' { at = 0 }
@@ -168,11 +178,56 @@ priv fn browse_catalog(mut c: Catalog, posts: Vec<Post>, tax: Taxonomies, code: 
 
 pub fn catalog_key(mut s: Screen, code: u32) -> tui.Action {
     s.catalog.message = ""
-    if s.catalog.mode.is_empty() { browse_catalog(mut s.catalog, s.posts, s.tax, code) }
+    if s.catalog.help {
+        if code == '?' || code == terminal.KEY_ESCAPE { s.catalog.help = false
+            if !s.catalog.panel.is_empty() && s.catalog.panel != "Quick" {
+                refresh_report(mut s.catalog, s.posts, s.cal.today)
+            }
+        }
+        else { catalog_move(mut s.catalog.scroll, code, s.catalog.report.len()) }
+        return .Redraw
+    }
+    if code == '?' && !s.catalog.typing && !s.catalog.searching {
+        catalog_help(mut s.catalog, s.tax)
+        return .Redraw
+    }
+    if s.catalog.panel == "Quick" {
+        if quick_key(mut s.catalog, code) {
+            s.catalog.mode = "Quick assign"
+            s.operation = "taxonomy"
+            return .Quit
+        }
+    } else if !s.catalog.panel.is_empty() {
+        report_key(mut s.catalog, s.posts, s.cal.today, code)
+    } else if s.catalog.mode.is_empty() {
+        if !s.catalog.searching && !s.catalog.tags && code == 'b' {
+            let site = s.active_site ?? return .None
+            if site.source == "hugo" { s.catalog.message = "No notes configured." }
+            else if s.catalog.selected.is_empty() { s.catalog.message = "Select posts with Space first." }
+            else {
+                s.catalog.mode = "Copy to notes"
+                s.catalog.pick = if s.catalog.group >= 3 { s.catalog.group-3 } else { 0 }
+            }
+            return .Redraw
+        }
+        if !s.catalog.searching && !s.catalog.tags && (code == 'H' || code == 'T') {
+            open_report(mut s.catalog, s.posts, s.cal.today, code)
+        } else if !s.catalog.searching && !s.catalog.tags && code == 'q' {
+            start_quick(mut s.catalog, s.posts)
+        } else if !s.catalog.searching && code == 'P' {
+            s.catalog.expanded = !s.catalog.expanded
+            if s.catalog.expanded { s.catalog.focus = true }
+        } else if !s.catalog.searching && s.catalog.expanded && code == terminal.KEY_ESCAPE {
+            s.catalog.expanded = false
+        } else if !s.catalog.searching && !s.catalog.tags && code == 's' {
+            s.catalog.hints.enabled = !s.catalog.hints.enabled
+        } else { browse_catalog(mut s.catalog, s.posts, s.tax, code) }
+    }
     else if picker_key(mut s.catalog, code) {
         s.operation = "taxonomy"
         return .Quit
     }
+    update_hints(mut s.catalog, s.posts)
     .Redraw
 }
 
@@ -226,10 +281,24 @@ pub fn catalog_plan(s: Screen) -> Repairs needs { std.sys.Fs } {
     let plan = Repairs {}
     let seen: Set<str> = Set.new()
     for i in 0..s.posts.len() {
-        if c.mode != "Rename / merge" && !c.selected.contains(i) { continue }
+        let quick = c.mode == "Quick assign"
+        if quick && !c.quick.pending.contains(i) { continue }
+        if !quick && c.mode != "Rename / merge" && !c.selected.contains(i) { continue }
         let post = s.posts[i]
         let old = post_terms(post, c.tags)
-        let names = revised_terms(old, c)
+        if c.mode == "Copy to notes" {
+            let applies = for name in old { if c.chosen.contains(name) { break true } } else { false }
+            if !applies { continue }
+            let raw = repair_read(post.path) ?? return Repairs { error: "Cannot read ${post.path}" }
+            if fold("${post.filename}\n$raw") != post.search_text { return Repairs { error: "Post changed. Reload first." } }
+            plan.items.push(Repair { action: "metadata", issue: post_label(post), path: post.path.clone(),
+                before: raw.clone(), after: raw.clone() })
+            continue
+        }
+        let names: Vec<str> = if quick { [c.quick.pending.lookup(i) ?? ""] } else { revised_terms(old, c) }
+        if quick && (!old.is_empty() || !c.counts.contains(names[0]) || names[0].is_empty()) {
+            return Repairs { error: "Review category assignments again." }
+        }
         if names == old { continue }
         let path = post.path.clone()
         if !seen.insert(path.clone()) { return Repairs { error: "Duplicate path: $path" } }
@@ -262,27 +331,35 @@ pub fn catalog_plan(s: Screen) -> Repairs needs { std.sys.Fs } {
     plan
 }
 
-pub fn group_title(c: Catalog, i: u64, total: u64) -> str {
-    if i == 0 { return "All posts · $total" }
+pub fn group_title(c: Catalog, i: u64, total: u64, da: bool = false) -> str {
+    if i == 0 { return "${tr(da, "All posts")} · $total" }
     if i == 1 {
         let label = if c.tags { "Untagged" } else { "Uncategorized" }
-        return "$label · ${c.missing}"
+        return "${tr(da, label)} · ${c.missing}"
     }
-    if i == 2 { return "Multiple · ${c.multiple}" }
+    if i == 2 { return "${tr(da, "Multiple")} · ${c.multiple}" }
     let name = c.names[i-3]
     "${printable(name)} · ${c.counts.lookup(name) ?? 0}"
 }
 
 pub fn draw_catalog(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
     let c = s.catalog
+    if c.help || (!c.panel.is_empty() && c.panel != "Quick") {
+        draw_report(c, mut v, p, rows)
+        return
+    }
+    if c.panel == "Quick" {
+        draw_quick(s, mut v, p, rows, cols)
+        return
+    }
     let page = rows-5
     let wide = cols >= 72
-    let heading = if c.mode.is_empty() { group_title(c, c.group, s.posts.len()) }
-        else if c.mode == "Rename / merge" { "Rename / merge · entire site" }
-        else if c.mode == "Convert tags" { "Convert tags · move to categories" } else { c.mode.clone() }
-    line(mut v, " ${c.label} · $heading", p.accent, p.panel, true)
+    let heading = if c.mode.is_empty() { group_title(c, c.group, s.posts.len(), p.da) }
+        else if c.mode == "Rename / merge" { if p.da { "Omdøb / sammenlæg · hele hjemmesiden" } else { "Rename / merge · entire site" } }
+        else if c.mode == "Convert tags" { if p.da { "Flyt tags til kategorier" } else { "Convert tags · move to categories" } } else { tr(p.da, c.mode) }
+    line(mut v, " ${tr(p.da, c.label)} · $heading", p.accent, p.panel, true)
     if !c.mode.is_empty() {
-        let scope_label = if c.mode == "Rename / merge" { "All posts" } else { "${c.selected.len()} selected" }
+        let scope_label = if c.mode == "Rename / merge" { if p.da { "Alle indlæg" } else { "All posts" } } else { if p.da { "${c.selected.len()} valgt" } else { "${c.selected.len()} selected" } }
         line(mut v, " $scope_label · ${printable(term_text(c.chosen.items()))}", p.blue, p.base, false)
         let start = c.pick / page * page
         for i in start..std.num.min(c.names.len(), start+page) {
@@ -291,26 +368,28 @@ pub fn draw_catalog(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols:
         }
         v.spacer(.Fill, .Fill)
         let prompt = if c.mode == "Rename / merge" { "Target" } else { "New name" }
-        let hint = if c.typing { "$prompt: ${c.input}▏" }
-            else if c.mode == "Add" || c.mode == "Replace" { "Space toggle   n new   Enter review" }
-            else if c.mode == "Rename / merge" { "Space select sources   Enter set target" }
-            else { "Space toggle   Enter review" }
+        let hint = if c.typing { "${tr(p.da, prompt)}: ${c.input}▏" }
+            else if c.mode == "Add" || c.mode == "Replace" { if p.da { "Space vælg   n ny   Enter gennemgå" } else { "Space toggle   n new   Enter review" } }
+            else if c.mode == "Rename / merge" { if p.da { "Space vælg kilder   Enter angiv mål" } else { "Space select sources   Enter set target" } }
+            else { if p.da { "Space vælg   Enter gennemgå" } else { "Space toggle   Enter review" } }
         line(mut v, " $hint", p.accent, p.base, true)
-        line(mut v, " Esc cancel   ${c.message}", p.yellow, p.panel, false)
+        line(mut v, if p.da { " Esc annullér   ${tr(true, c.message)}" } else { " Esc cancel   ${c.message}" }, p.yellow, p.panel, false)
         return
     }
-    line(mut v, " ${c.selected.len()} selected · ${c.matches.len()} shown · ${printable(s.name)}", p.blue, p.base, false)
+    let tools = if c.tags { "" } else { if p.da { " · q hurtig   s forslag   H tjek   T statistik" } else { " · q quick   s suggestions   H health   T stats" } }
+    line(mut v, if p.da { " ${c.selected.len()} valgt · ${c.matches.len()} vist$tools · ${printable(s.name)}" } else { " ${c.selected.len()} selected · ${c.matches.len()} shown$tools · ${printable(s.name)}" }, p.blue, p.base, false)
+    let pane = catalog_width(c, cols)
     v.row(.{ width: .Fill, height: .Fill }) { mut v =>
-        if wide || !c.focus {
+        if !c.expanded && (wide || !c.focus) {
             let width = if wide { 29u64 } else { cols }
             v.col(.{ width: .Fixed { cells: width.to_u16() }, height: .Fill, clip: true }) { mut v =>
                 let start = c.group / page * page
                 for i in start..std.num.min(c.names.len()+3, start+page) {
-                    choice(mut v, group_title(c, i, s.posts.len()), i == c.group, p)
+                    choice(mut v, group_title(c, i, s.posts.len(), p.da), i == c.group, p)
                 }
             }
         }
-        if wide || c.focus {
+        if !c.expanded && (wide || c.focus) {
             v.col(.{ width: .Fill, height: .Fill, clip: true }) { mut v =>
                 let start = c.cursor / page * page
                 for i in start..std.num.min(c.matches.len(), start+page) {
@@ -321,14 +400,20 @@ pub fn draw_catalog(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols:
                 }
             }
         }
+        if pane > 0 { catalog_preview(s, mut v, p, pane, page) }
     }
-    let info = if !c.message.is_empty() { c.message.clone() }
-        else if c.searching { "Search: ${c.query}▏" }
-        else if !c.query.is_empty() { "Filter: ${c.query} · Esc clear" }
+    let info = if !c.message.is_empty() { printable(tr(p.da, c.message)) }
+        else if c.searching { if p.da { "Søg: ${c.query}▏" } else { "Search: ${c.query}▏" } }
+        else if pane == 0 && c.hints.enabled && c.cursor < c.matches.len() {
+            if c.hints.names.is_empty() { if p.da { "Ingen lokale forslag" } else { "No local match" } }
+            else { if p.da { "Forslag: ${printable(c.hints.names[0])} · ${printable(c.hints.reasons[0])}" } else { "Suggested: ${printable(c.hints.names[0])} · ${printable(c.hints.reasons[0])}" } }
+        }
+        else if !c.query.is_empty() { if p.da { "Filter: ${c.query} · Esc ryd" } else { "Filter: ${c.query} · Esc clear" } }
         else if c.focus && c.cursor < c.matches.len() { printable(s.posts[c.matches[c.cursor]].path) }
-        else { "↑↓ filter   Tab posts   / search   Esc back" }
+        else { if p.da { "↑↓ filter   Tab indlæg   / søg   Esc tilbage" } else { "↑↓ filter   Tab posts   / search   Esc back" } }
     line(mut v, " $info", p.yellow, p.base, false)
-    line(mut v, " Space select   A all shown   0 clear   Tab switch   / search", p.muted, p.base, false)
-    let convert = if c.tags && s.tax.categories { "   v convert" } else { "" }
-    line(mut v, " a add   n new   r remove   p replace   m rename/merge$convert", p.accent, p.panel, true)
+    line(mut v, if p.da { " ? hjælp   P vis   Space vælg   A alle viste   0 ryd   Tab skift   / søg" } else { " ? help   P preview   Space select   A all shown   0 clear   Tab switch   / search" }, p.muted, p.base, false)
+    let convert = if c.tags && s.tax.categories { if p.da { "   v konvertér" } else { "   v convert" } }
+        else if !c.tags && s.active_site is .Some(site) && site.source != "hugo" { if p.da { "   b kopiér til noter" } else { "   b copy to notes" } } else { "" }
+    line(mut v, if p.da { " a tilføj   n ny   r fjern   p erstat   m omdøb/sammenlæg$convert" } else { " a add   n new   r remove   p replace   m rename/merge$convert" }, p.accent, p.panel, true)
 }

@@ -12,22 +12,26 @@
 
 ## Dansk
 
+Vælg dansk med `skjald language da` eller skift sprog med `Ctrl+L` i skjald.
+
 **Administrér dine Hugo-sites fra terminalen.** Skriv kladder, organisér
 indlæg efter kategori, og synkronisér noter og billeder fra Obsidian.
 Se sitet lokalt, og godkend selv hver udgivelse.
 
-Start med `skjald`, eller brug `skjald --help` for at se kommandoerne.
+Start `skjald`. Tryk `V` for vejledningen og `/` for at søge i den.
 
-[Installation](docs/install.md) · [Kom i gang](docs/guide.md#register-a-site) · [Genveje](docs/guide.md#keyboard-shortcuts) · [Brugervejledning på engelsk](docs/guide.md)
+[Installation](docs/manual-da.md#installation-og-opdatering) · [Kom i gang](docs/manual-da.md#kom-i-gang) · [Genveje](docs/manual-da.md#genveje-på-én-side) · [Brugervejledning](docs/manual-da.md)
 
 ## English
+
+Choose English with `skjald language en` or switch languages with `Ctrl+L` in skjald.
 
 **Manage your Hugo sites from the terminal.** Write drafts, organize
 posts by category, and sync notes and images from Obsidian.
 Preview your site locally and approve each publication yourself.
 
-Run `skjald` to start or `skjald --help` to list commands.
+Start `skjald`. Press `V` for the user guide and `/` to search it.
 
-[Install](docs/install.md) · [Get started](docs/guide.md#register-a-site) · [Shortcuts](docs/guide.md#keyboard-shortcuts) · [User guide](docs/guide.md)
+[Install](docs/install.md) · [Get started](docs/manual-en.md#get-started) · [Shortcuts](docs/manual-en.md#keyboard-shortcuts) · [User guide](docs/manual-en.md) · [Reference](docs/guide.md)
 
 [![skjald – Coastal Journal](docs/dashboard.svg)](docs/tour.gif)

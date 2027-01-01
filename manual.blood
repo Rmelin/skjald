@@ -1,0 +1,124 @@
+namespace skjald
+
+pub struct Chapter {
+    title: str,
+    body: str,
+}
+
+pub struct Manual {
+    active: bool = false,
+    chapters: Vec<Chapter> = [],
+    matches: Vec<u64> = [],
+    cursor: u64 = 0,
+    query: str = "",
+    typing: bool = false,
+    reading: bool = false,
+    reader: Reader = Reader {},
+}
+
+pub fn search_manual(mut guide: Manual) {
+    guide.matches.clear()
+    guide.cursor = 0
+    let query = fold(guide.query.trim())
+    for i in 0..guide.chapters.len() {
+        let page = guide.chapters[i]
+        if query.is_empty() || fold(page.title).contains(query) || fold(page.body).contains(query) {
+            guide.matches.push(i)
+        }
+    }
+}
+
+pub fn open_manual(mut s: Screen) {
+    s.manual = Manual { active: true, chapters: manual_pages(s.da) }
+    search_manual(mut s.manual)
+}
+
+pub fn manual_key(mut guide: Manual, code: u32) -> tui.Action {
+    let esc = code == terminal.KEY_ESCAPE
+    let enter = code == terminal.KEY_ENTER
+    if guide.reading {
+        if esc || code == terminal.KEY_LEFT { guide.reading = false }
+        else if code == '[' && guide.cursor > 0 { guide.cursor -= 1 }
+        else if code == ']' && guide.cursor+1 < guide.matches.len() { guide.cursor += 1 }
+        else if scroll_reading(mut guide.reader, code) { return .Redraw }
+        else if code != '/' && code != 'V' && code != 'q' { return .None }
+        guide.reader = Reader {}
+        if code != '/' && code != 'V' && code != 'q' { return .Redraw }
+    }
+    if guide.typing && esc {
+        guide.typing = false
+        guide.query = ""
+        search_manual(mut guide)
+    } else if code == terminal.KEY_DOWN || code == terminal.KEY_UP {
+        if code == terminal.KEY_DOWN && guide.cursor+1 < guide.matches.len() { guide.cursor += 1 }
+        if code == terminal.KEY_UP && guide.cursor > 0 { guide.cursor -= 1 }
+    } else if enter || code == terminal.KEY_RIGHT {
+        if !guide.matches.is_empty() {
+            guide.typing = false
+            guide.reading = true
+        }
+    } else if guide.typing {
+        input_key(mut guide.query, code)
+        search_manual(mut guide)
+    } else if esc || code == 'V' || code == 'q' {
+        guide = Manual {}
+    } else if code == '/' {
+        guide.reading = false
+        guide.typing = true
+        guide.query = ""
+        search_manual(mut guide)
+    } else if code == 'j' && guide.cursor+1 < guide.matches.len() { guide.cursor += 1 }
+    else if code == 'k' && guide.cursor > 0 { guide.cursor -= 1 }
+    else if code == 'g' { guide.cursor = 0 }
+    else if code == 'G' && !guide.matches.is_empty() { guide.cursor = guide.matches.len()-1 }
+    .Redraw
+}
+
+pub fn prepare_manual(mut guide: Manual, p: Palette, cols: u64, rows: u64) {
+    if !guide.reading || cols < 32 || rows < 8 { return }
+    let width = std.num.min(cols-2, 88u64)
+    if guide.reader.width != width {
+        let page = guide.chapters[guide.matches[guide.cursor]]
+        let post = Post { path: "", micro: false, body: page.body.clone() }
+        let previous = guide.reader.offset
+        guide.reader = layout_reading(post, p, width, 0, false)
+        guide.reader.offset = previous
+    }
+    guide.reader.page = rows-2
+    let last = guide.reader.lines.len() - std.num.min(guide.reader.lines.len(), guide.reader.page)
+    guide.reader.offset = std.num.min(last, guide.reader.offset)
+}
+
+pub fn draw_manual(guide: Manual, mut v: tui.View<u8>, p: Palette, cols: u64, rows: u64) {
+    if guide.reading {
+        let page = guide.chapters[guide.matches[guide.cursor]]
+        line(mut v, " ${guide.cursor+1}/${guide.matches.len()} · ${page.title}", p.accent, p.panel, true)
+        v.col(.{ width: .Fill, height: .Fill, padding: .{ left: 1, right: 1 }, clip: true }) { mut v =>
+            draw_reading(guide.reader, mut v, rows-2)
+        }
+        let hint = if p.da { " Esc tilbage   ↑↓ rul   / søg" } else { " Esc back   ↑↓ scroll   / find" }
+        if cols >= 65 { hint.push(if p.da { "   [ ] kapitel   PgUp/PgDn side" } else { "   [ ] chapter   PgUp/PgDn page" }) }
+        line(mut v, hint, p.muted, p.panel, false)
+        return
+    }
+    let title = tr(p.da, "User guide")
+    line(mut v, " $title · ${guide.matches.len()}/${guide.chapters.len()}", p.accent, p.panel, true)
+    let caret = if guide.typing { "▏" } else { "" }
+    let prompt = if guide.typing || !guide.query.is_empty() { "/ ${guide.query}$caret" }
+        else if p.da { "/ Søg i alle kapitler" } else { "/ Search all chapters" }
+    line(mut v, " $prompt", p.blue, p.base, false)
+    let size = rows-3
+    let start = guide.cursor / size * size
+    v.col(.{ width: .Fill, height: .Fill, clip: true }) { mut v =>
+        if guide.matches.is_empty() {
+            line(mut v, if p.da { " Ingen kapitler fundet" } else { " No matching chapters" }, p.yellow, p.base, false)
+        }
+        for i in start..std.num.min(start+size, guide.matches.len()) {
+            let index = guide.matches[i]
+            let number = if index < 9 { "0${index+1}" } else { "${index+1}" }
+            choice(mut v, "$number  ${guide.chapters[index].title}", i == guide.cursor, p)
+        }
+    }
+    let hint = if p.da { " ↑↓ vælg  Enter læs  Esc retur" } else { " ↑↓ pick  Enter read  Esc back" }
+    line(mut v, hint, p.muted, p.panel, false)
+}

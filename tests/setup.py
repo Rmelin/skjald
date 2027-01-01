@@ -1,6 +1,7 @@
 """First run, edits, concurrent updates and cancellation in an isolated tmux session."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -34,10 +35,48 @@ def check(base):
     try:
         start()
         expect("Welcome to skjald")
+        send("C-l")
+        expect("Velkommen til skjald", "Hugo-mappe", "Ctrl+L English")
         send("Escape")
         expect("Ended: 0")
         assert not home.exists()
         stop()
+        home.mkdir(parents=True)
+        prefs = home / "appearance.json"
+        prefs.write_text('{"theme":"nord","icons":false}')
+        env = dict(os.environ, SKJALD_HOME=str(home))
+        def cli(*args):
+            return subprocess.check_output([EXE, *args], env=env, text=True)
+        assert "Choose Danish" in cli("--help")
+        assert "Sprog: Dansk" in cli("language", "da")
+        assert "Vælg dansk" in cli("--help")
+        assert json.loads(prefs.read_text()) == dict(theme="nord", icons=False, language="da")
+        assert prefs.stat().st_mode & 0o777 == 0o600
+        assert "Language: English" in cli("language", "en")
+        start()
+        expect("Welcome to skjald")
+        send("C-l")
+        expect("Velkommen til skjald")
+        send("News", "Tab", "~/news site", "Enter")
+        expect("Mapper fundet", "content/nyheder")
+        send("Enter")
+        expect("Gennemgå indstillinger")
+        send("y")
+        expect("Hjemmeside gemt", "Kategorier", "Indstillinger")
+        assert json.loads(prefs.read_text())["language"] == "da"
+        tm("resize-window", "-t", "test", "-x", "42", "-y", "12")
+        expect("Overblik", "kladder")
+        tm("resize-window", "-t", "test", "-x", "114", "-y", "25")
+        expect("Indstillinger")
+        send("C-p", "indstil", "Enter")
+        expect("Sprog", "Dansk")
+        send("j", "j", "Enter")
+        expect("Language", "English")
+        send("q")
+        expect("Ended: 0")
+        assert json.loads(prefs.read_text())["language"] == "en"
+        stop()
+        shutil.rmtree(home)
         start()
         expect("Welcome to skjald")
         send("News", "Tab", "~/news site", "Enter")

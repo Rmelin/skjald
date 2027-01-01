@@ -1,0 +1,130 @@
+namespace skjald
+
+pub fn category_changed(item: Repair) -> bool {
+    let before = read_metadata(item.path, item.before) ?? return false
+    let after = read_metadata(item.path, item.after) ?? return false
+    before.values[4] != after.values[4]
+}
+
+priv fn category_note(site: Site, notes: Vec<Note>, path: str) -> Option<Note> {
+    for note in notes {
+        if note.duplicate || !note.exists || note.slug.is_empty() { continue }
+        if path == "${site.articles}/${note.slug}/index.md" { return .Some(note.clone()) }
+    }
+    .None
+}
+
+// Only mirror the category field. Never export the rendered Hugo body, tags,
+// image references or draft flag into the source note.
+pub fn paired_categories(home: str, site: Site, original: Repairs, catalog: Catalog) -> Repairs needs { std.sys.Fs } {
+    let copy = catalog.mode == "Copy to notes"
+    let notes = source_notes(site) ?? return Repairs { error: "Cannot list notes. Nothing saved." }
+    let result = Repairs {}
+    let targets: Set<str> = Set.new()
+    for item in original.items {
+        if !copy { result.items.push(item.clone()) }
+        if !copy && !category_changed(item) { continue }
+        let note = category_note(site, notes, item.path) ?? return Repairs { error: "No unique note for ${item.path}. Nothing saved." }
+        let path = std.path.join(site.notes, note.name)
+        if !targets.insert(path.clone()) || printable(path) != path { return Repairs { error: "Ambiguous note path." } }
+        let pair = compare_note(home, site, note, .Link)
+        if !pair.error.is_empty() || pair.hugo != item.before || !safe_current(site, item) {
+            return Repairs { error: "Unsafe or changed pair: ${note.name}" }
+        }
+        let manual = "Review YAML manually: ${note.name}"
+        let before = read_metadata(item.path, item.before) ?? return Repairs { error: manual.clone() }
+        let after = read_metadata(item.path, item.after) ?? return Repairs { error: manual.clone() }
+        let form = read_metadata(path, pair.source) ?? return Repairs { error: manual.clone() }
+        let hugo = Post { path: item.path.clone(), micro: false }
+        let source = Post { path: path.clone(), micro: false }
+        metadata(pair.hugo, mut hugo)
+        metadata(pair.source, mut source)
+        if (!source.slug.is_empty() && !hugo.slug.is_empty() && source.slug != hugo.slug) ||
+            (fold(source.title.trim()) != fold(hugo.title.trim()) && (source.slug.is_empty() || source.slug != hugo.slug)) {
+            return Repairs { error: "Different titles or slugs: ${note.name}. Check the pair." }
+        }
+        let names = terms(form.values[4])
+        let old = terms(before.values[4])
+        if post_terms(source, false) != names || post_terms(hugo, false) != old {
+            return Repairs { error: manual.clone() }
+        }
+        if copy {
+            for name in old {
+                if catalog.chosen.contains(name) && !names.contains(name) { names.push(name.clone()) }
+            }
+            form.values[4] = term_text(names)
+            if names == terms(form.original[4]) { continue }
+        } else {
+            if old != names || pair.status == "conflict" {
+                return Repairs { error: "Conflict: ${note.name}. Check both files. Use b to copy missing categories." }
+            }
+            form.values[4] = after.values[4].clone()
+        }
+        if form.keys[4] == "category" && terms(form.values[4]).len() > 1 { return Repairs { error: "Single category field: ${note.name}" } }
+        form.tax = site.taxonomies.clone()
+        let edit = metadata_plan(form)
+        if !edit.error.is_empty() { return Repairs { error: "${edit.error} ${note.name}" } }
+        let change = edit.items[0].clone()
+        change.action = "note"
+        change.issue = "Categories · ${note.name}"
+        change.article = item.path.clone()
+        change.article_hash = digest(item.before)
+        if !safe_current(site, change) { return Repairs { error: "Linked or changed note: ${note.name}" } }
+        result.items.push(move change)
+    }
+    if result.items.is_empty() { return Repairs { error: "No missing categories to copy." } }
+    repair_diff(mut result)
+    result
+}
+
+pub struct CategoryPair {
+    note: Note,
+    previous: Baseline,
+    assets: Baseline,
+    hugo: str,
+    source: str,
+}
+
+// Recheck pairing under the shared lock. Only advance a previously clean
+// full-sync baseline, and only if all content and media are accounted for.
+pub fn verify_category_pairs(home: str, site: Site, plan: Repairs, mut clean: Vec<CategoryPair>) -> str needs { std.sys.Fs } {
+    let paired = for item in plan.items { if !item.article.is_empty() { break true } } else { false }
+    if !paired { return "" }
+    let cfg = load_config(std.path.join(home, "config.json")) ?? return "Cannot verify settings."
+    let current = lookup(cfg, cfg.active) ?? return "Cannot verify site."
+    if std.json.encode(current) != std.json.encode(site) { return "Site changed. Review again." }
+    let notes = source_notes(site) ?? return "Cannot verify note paths."
+    for item in plan.items {
+        if item.article.is_empty() { continue }
+        let note = category_note(site, notes, item.article) ?? return "Note pairing changed. Review again."
+        if item.path != std.path.join(site.notes, note.name) { return "Note path changed. Review again." }
+        let pair = compare_note(home, site, note, .Link)
+        if !pair.error.is_empty() || pair.source != item.before || digest(pair.hugo) != item.article_hash {
+            return "Post or note changed. Review again."
+        }
+        let article = Repair { path: item.article.clone(), action: "metadata", issue: "", before: pair.hugo.clone() }
+        if !safe_current(site, article) { return "Unsafe Hugo file." }
+        if pair.status == "clean" {
+            for target in plan.items {
+                if target.path != item.article { continue }
+                clean.push(CategoryPair { note: note.clone(), previous: pair.current.clone(), assets: pair.assets.clone(),
+                    hugo: digest(target.after), source: digest(item.after) })
+            }
+        }
+    }
+    ""
+}
+
+pub fn update_category_pairs(home: str, site: Site, clean: Vec<CategoryPair>) -> str needs { std.sys.Fs } {
+    for pair in clean {
+        let check = compare_note(home, site, pair.note, .Link)
+        let path = sync_path(home, site, pair.note)
+        let warning = "Files saved. Review full sync history before syncing."
+        let raw = repair_read(path) ?? return warning.clone()
+        let old = std.json.decode<Baseline>(raw) ?? return warning.clone()
+        if !check.error.is_empty() || old != pair.previous || check.assets != pair.assets ||
+            digest(check.hugo) != pair.hugo || digest(check.source) != pair.source { return warning.clone() }
+        std.sys.Fs.write_atomic(path, std.json.encode(check.current)) ?? return warning.clone()
+    }
+    ""
+}

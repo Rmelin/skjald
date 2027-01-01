@@ -31,6 +31,7 @@ jobs:
           BLOOD_CPU: generic
         run: |
           blood pkg fetch
+          python3 scripts/manual.py --check
           blood check
           blood lint
           blood test
@@ -58,6 +59,7 @@ jobs:
           python3 tests/setup.py
           python3 tests/workflow.py
           python3 tests/taxonomy.py
+          python3 tests/category_sync.py
           python3 tests/quarantine.py
           python3 tests/kitty.py
           python3 tests/repairs.py

@@ -12,6 +12,7 @@ pub struct Baseline {
 
 @derive(std.Eq)
 pub struct Comparison {
+    assets: Baseline = Baseline {},
     link: bool = false,
     source: str = "",
     hugo: str = "",
@@ -80,6 +81,7 @@ pub fn compare_note(home: str, site: Site, note: Note, mode: SyncMode) -> Compar
     let forward = if note.exists { render_note(site, note, .Update) } else { import_plan(site, note) }
     let result = Comparison { source: source.clone(), bundle: forward.clone(), status: "new" }
     result.current.source = fingerprint(source, forward)
+    if mode == .Link { result.assets.source = fingerprint("", forward) }
     if note.exists {
         if (std.sys.Fs.exists("$dir.md") ?? true) || (std.sys.Fs.resolve(dst) ?? "") != "$root/${note.slug}/index.md" {
             return Comparison { error: "Only regular Hugo bundles with index.md can be synchronized." }
@@ -96,6 +98,7 @@ pub fn compare_note(home: str, site: Site, note: Note, mode: SyncMode) -> Compar
         back.path = src.clone()
         result.hugo = hugo.clone()
         result.current.hugo = fingerprint(hugo, back)
+        if mode == .Link { result.assets.hugo = fingerprint("", back) }
         result.status = classify_sync(previous, result.current)
         if reverse { result.bundle = move back }
     } else if mode != .Forward || !previous.source.is_empty() {

@@ -20,14 +20,15 @@ pub fn find_commands(mut s: Screen) {
         "B  All sites overview", "I  Image audit · duplicates and unused images", "z  Toggle favorites",
         "Q  Image quarantine · restore or remove",
         "v  Preview Hugo site", "b  Build locally", "d  Review dry-run", "p  Review publish",
-        "H  Deployment history", "?  Keyboard shortcuts", "q  Quit",
+        "H  Deployment history", "?  Keyboard shortcuts", "V  User guide", "q  Quit",
     ] {
         if !s.has_micro && action.starts_with("m ") { continue }
-        if fold(action).contains(query) { s.commands.items.push(action.clone()) }
+        let label = if s.da { "${action[0..3]}${tr(true, action[3..].clone())}" } else { action.clone() }
+        if fold(label).contains(query) || fold(action).contains(query) { s.commands.items.push(move label) }
     }
     for i in [0u64, 1, 2, 3, 6] {
         if i == 2 && !s.has_micro { continue }
-        let label = "$i  Open ${s.labels[i]}"
+        let label = if s.da { "$i  Åbn ${tr(true, s.labels[i])}" } else { "$i  Open ${s.labels[i]}" }
         if fold(label).contains(query) { s.commands.items.push(move label) }
     }
     let selected = s.focus && s.cursor < s.visible.len()
@@ -58,7 +59,8 @@ pub fn find_commands(mut s: Screen) {
         extra.push("R  Remove expiry")
     }
     for action in extra {
-        if fold(action).contains(query) { s.commands.items.push(action.clone()) }
+        let label = if s.da { "${action[0..3]}${tr(true, action[3..].clone())}" } else { action.clone() }
+        if fold(label).contains(query) || fold(action).contains(query) { s.commands.items.push(move label) }
     }
 }
 
@@ -88,13 +90,13 @@ pub fn command_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
 }
 
 pub fn draw_commands(c: Commands, mut v: tui.View<u8>, p: Palette, rows: u64) {
-    line(mut v, " Commands  › ${c.query}▏", p.accent, p.panel, true)
+    line(mut v, if p.da { " Kommandoer  › ${c.query}▏" } else { " Commands  › ${c.query}▏" }, p.accent, p.panel, true)
     let page = rows - 5
     let start = (c.cursor / page) * page
-    if c.items.is_empty() { line(mut v, " No matching actions", p.muted, p.base, false) }
+    if c.items.is_empty() { line(mut v, if p.da { " Ingen kommandoer fundet" } else { " No matching actions" }, p.muted, p.base, false) }
     for i in start..std.num.min(c.items.len(), start + page) {
         let text = c.items[i].clone()
-        let label = if text.contains("  Open ") { text[3..].clone() } else { text }
+        let label = if text.contains("  Open ") || text.contains("  Åbn ") { text[3..].clone() } else { text }
         choice(mut v, label, i == c.cursor, p)
     }
 }

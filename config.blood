@@ -34,6 +34,7 @@ pub struct Taxonomies {
 
 @derive(std.Json)
 pub struct Site {
+    category_sync: str = "ask",
     taxonomies: Taxonomies = Taxonomies {},
     name: str,
     root: str,
@@ -68,6 +69,7 @@ pub fn lookup(cfg: Config, name: str) -> Option<Site> {
 }
 
 pub fn valid_site(site: Site) -> bool {
+    if site.category_sync != "ask" && site.category_sync != "both" && site.category_sync != "hugo" { return false }
     let tax = site.taxonomies
     if !tax.categories && (tax.required || !tax.default_category.is_empty()) { return false }
     if tax.default_category.contains(",") || printable(tax.default_category) != tax.default_category { return false }

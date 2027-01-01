@@ -1,0 +1,150 @@
+namespace skjald
+
+pub struct CategoryHints {
+    enabled: bool = false,
+    indexed: bool = false,
+    path: str = "",
+    examples: Map<str, Vec<u64>> = Map.new(),
+    names: Vec<str> = [],
+    reasons: Vec<str> = [],
+}
+
+priv fn keywords(text: str, weight: u64, mut words: Map<str, u64>) {
+    let word = ""
+    for ch in "${fold(text)} ".chars() {
+        let n: u32 = ch
+        if (n >= 'a' && n <= 'z') || ch == 'æ' || ch == 'ø' || ch == 'å' {
+            std.text.push_char(mut word, ch)
+            continue
+        }
+        if word.len() >= 3 && word.len() <= 48 &&
+            !" og det den der fra for med til som har ikke jeg min kan ved var blev eller også når her men lidt over efter denne dette the and that this for from with are was have you your about into ".contains(" $word ") {
+            let old = words.lookup(word) ?? 0
+            if weight > old { let _ = words.insert(word.clone(), weight) }
+        }
+        word = ""
+        if words.len() >= 160 { break }
+    }
+}
+
+priv fn post_words(post: Post) -> Map<str, u64> {
+    let words: Map<str, u64> = Map.new()
+    for tag in post.tags { keywords(tag, 5, mut words) }
+    keywords(post.title, 3, mut words)
+    let end = post.body.floor_char_boundary(std.num.min(post.body.len(), 8192))
+    keywords(post.body[0..end], 1, mut words)
+    words
+}
+
+pub fn update_hints(mut c: Catalog, posts: Vec<Post>) {
+    if c.tags || !c.panel.is_empty() && c.panel != "Quick" { return }
+    if !c.hints.enabled && c.panel != "Quick" { return }
+    let index = catalog_post(c) ?? return
+    let post = posts[index]
+    if c.hints.path == post.path { return }
+    c.hints.path = post.path.clone()
+    c.hints.names.clear()
+    c.hints.reasons.clear()
+    if !c.hints.indexed {
+        for i in 0..posts.len() {
+            if post_terms(posts[i], false).is_empty() { continue }
+            let words = post_words(posts[i])
+            for word in words.keys() { c.hints.examples.push_entry(word.clone(), i) }
+        }
+        c.hints.indexed = true
+    }
+    // Each example contributes at most once per word. Ignore ubiquitous words
+    // on larger sites and give shared tags and titles more weight than prose.
+    let scores: Map<str, u64> = Map.new()
+    let evidence: Map<str, Vec<str>> = Map.new()
+    let words = post_words(post)
+    for word in words.keys() {
+        let .Some(examples) = c.hints.examples.lookup(word) else { continue }
+        if examples.len() > 5 && examples.len()*2 > posts.len() { continue }
+        let weight = words.lookup(word) ?? 1
+        let hits: Map<str, u64> = Map.new()
+        for i in examples {
+            if i == index { continue }
+            for name in post_terms(posts[i], false) {
+                if post.categories.contains(name) ||
+                    name.contains(",") || name.trim() != name || printable(name) != name { continue }
+                let count = hits.lookup(name) ?? 0
+                let _ = hits.insert(name.clone(), count+1)
+            }
+        }
+        for name in hits.keys() {
+            let count = hits.lookup(name) ?? 0
+            let score = scores.lookup(name) ?? 0
+            let _ = scores.insert(name.clone(), score + weight * 100 * count / examples.len())
+            evidence.push_entry(name.clone(), word.clone())
+        }
+    }
+    for tag in post.tags {
+        for name in c.names {
+            if fold(tag) == fold(name) && !post.categories.contains(name) && !name.contains(",") &&
+                name.trim() == name && printable(name) == name {
+                let _ = scores.insert(name.clone(), (scores.lookup(name) ?? 0) + 1000)
+                evidence.push_entry(name.clone(), "matching tag")
+            }
+        }
+    }
+    let ranked = scores.keys()
+    ranked.sort_by_key { name => std.u64.MAX - (scores.lookup(name) ?? 0) }
+    for name in ranked {
+        let reasons = evidence.lookup(name) ?? continue
+        if reasons.len() < 2 && (scores.lookup(name) ?? 0) < 200 { continue }
+        let sample: Vec<str> = []
+        for i in 0..std.num.min(3u64, reasons.len()) { sample.push(reasons[i].clone()) }
+        c.hints.names.push(name.clone())
+        c.hints.reasons.push(term_text(sample))
+        if c.hints.names.len() == 3 { break }
+    }
+}
+
+pub struct Completion {
+    names: Vec<str> = [],
+    counts: Map<str, u64> = Map.new(),
+    cursor: u64 = 0,
+}
+
+pub fn completions(form: Composer) -> Vec<str> {
+    let found: Vec<str> = []
+    let parts = form.values[2].split(",")
+    let fragment = fold(parts[parts.len()-1].trim())
+    if fragment.is_empty() { return found }
+    if form.completion.names.contains(parts[parts.len()-1].trim()) { return found }
+    let existing = terms(form.values[2])
+    for prefix in [true, false] {
+        for name in form.completion.names {
+            let key = fold(name)
+            if name.contains(",") || existing.contains(name) || name.trim() != name || printable(name) != name { continue }
+            if key.starts_with(fragment) == prefix && key.contains(fragment) { found.push(name.clone()) }
+        }
+    }
+    found
+}
+
+pub fn complete_category(mut form: Composer, code: u32) -> bool {
+    if form.review || form.field != 2 || !form.tax.categories { return false }
+    if code == terminal.KEY_RIGHT {
+        form.completion.cursor = 0
+        form.field = 3
+        return true
+    }
+    if code != terminal.KEY_DOWN && code != terminal.KEY_UP && code != terminal.KEY_TAB {
+        form.completion.cursor = 0
+        return false
+    }
+    let options = completions(form)
+    if options.is_empty() { return false }
+    let i = form.completion.cursor % options.len()
+    if code == terminal.KEY_TAB {
+        let parts = form.values[2].split(",")
+        let prefix = form.values[2].len() - parts[parts.len()-1].len()
+        let gap = if prefix > 0 { " " } else { "" }
+        form.values[2] = "${form.values[2][0..prefix]}$gap${options[i]}"
+        form.completion.cursor = 0
+    } else if code == terminal.KEY_DOWN { form.completion.cursor = (i+1) % options.len() }
+    else { form.completion.cursor = (i+options.len()-1) % options.len() }
+    true
+}

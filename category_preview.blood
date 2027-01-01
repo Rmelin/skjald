@@ -1,0 +1,138 @@
+namespace skjald
+
+pub struct QuickQueue {
+    posts: Vec<u64> = [],
+    cursor: u64 = 0,
+    pending: Map<u64, str> = Map.new(),
+    names: Vec<str> = [],
+    bank: u64 = 0,
+    page: u64 = 9,
+    discard: bool = false,
+}
+
+pub fn catalog_post(c: Catalog) -> Option<u64> {
+    if c.panel == "Quick" { return c.quick.posts.get_cloned(c.quick.cursor) }
+    if !c.panel.is_empty() { return .None }
+    c.matches.get_cloned(c.cursor)
+}
+
+pub fn catalog_width(c: Catalog, cols: u64) -> u64 {
+    if c.panel == "Quick" { return if cols >= 72 { cols-26 } else { cols } }
+    if c.expanded { return cols }
+    if cols >= 108 { return (cols-29)/2 }
+    0
+}
+
+pub fn catalog_preview(s: Screen, mut v: tui.View<u8>, p: Palette, width: u64, height: u64) {
+    let c = s.catalog
+    let index = catalog_post(c) ?? return
+    let post = s.posts[index]
+    let day = printable(post.date).split("T").get_cloned(0) ?? ""
+    let cols = std.num.min(width-2, 160u64)
+    v.col(.{ width: .Fixed { cells: width.to_u16() }, height: .Fill, padding: .{ left: 1, right: 1 }, clip: true }) { mut v =>
+        line(mut v, post_label(post), p.accent, p.panel, true)
+        let draft = if post.draft { if p.da { "Kladde · " } else { "Draft · " } } else { "" }
+        if !day.is_empty() || post.draft { line(mut v, "$draft$day", p.muted, p.base, false) }
+        if s.tax.categories && c.panel != "Quick" {
+            let names = term_text(post_terms(post, false))
+            let label = if names.is_empty() { if p.da { "Ingen" } else { "None" } } else { printable(names) }
+            line(mut v, if p.da { "Kategorier: $label" } else { "Categories: $label" }, p.blue, p.base, false)
+        }
+        if s.tax.tags && !post.tags.is_empty() { line(mut v, "Tags: ${printable(term_text(post.tags))}", p.muted, p.base, false) }
+        if (c.hints.enabled || c.panel == "Quick") && c.hints.path == post.path {
+            if c.hints.names.is_empty() { line(mut v, if p.da { "Ingen lokale forslag" } else { "No local match" }, p.muted, p.base, false) }
+            let limit = if height >= 16 { 3u64 } else { 1u64 }
+            for i in 0..std.num.min(limit, c.hints.names.len()) {
+                let label = if i == 0 { if p.da { "Forslag: " } else { "Suggested: " } } else { "           " }
+                line(mut v, "$label${printable(c.hints.names[i])} · ${printable(c.hints.reasons[i])}", p.green, p.base, false)
+            }
+        }
+        let show = height >= 14 && !post.cover.is_empty()
+        if show { draw_thumbnail(s, mut v, p, cols, std.num.min(height/3, 14u64)) }
+        let reader = layout_reading(post, p, cols, height, show)
+        draw_reading(reader, mut v, height)
+    }
+}
+
+pub fn start_quick(mut c: Catalog, posts: Vec<Post>) {
+    let q = QuickQueue {}
+    for i in c.matches {
+        if !c.selected.is_empty() && !c.selected.contains(i) { continue }
+        if post_terms(posts[i], false).is_empty() { q.posts.push(i) }
+    }
+    if q.posts.is_empty() { c.message = "No uncategorized posts in this view or selection."
+        return
+    }
+    for name in c.names {
+        if !name.contains(",") && name.trim() == name && printable(name) == name { q.names.push(name.clone()) }
+    }
+    if q.names.is_empty() { c.message = "Select a post and press n to create a category first."
+        return
+    }
+    q.names.sort_by_key { name => std.u64.MAX - (c.counts.lookup(name) ?? 0) }
+    c.quick = move q
+    c.panel = "Quick"
+}
+
+pub fn quick_key(mut c: Catalog, code: u32) -> bool {
+    if c.quick.discard {
+        if code == 'y' { c.quick = QuickQueue {}
+            c.panel = ""
+        }
+        c.quick.discard = false
+        return false
+    }
+    let index = c.quick.posts[c.quick.cursor]
+    if code == terminal.KEY_ESCAPE {
+        if c.quick.pending.is_empty() { c.quick = QuickQueue {}
+            c.panel = ""
+        } else { c.quick.discard = true }
+    } else if code == terminal.KEY_ENTER {
+        if !c.quick.pending.is_empty() { return true }
+        c.message = "Choose a category first."
+    } else if code == '[' && c.quick.bank >= c.quick.page { c.quick.bank -= c.quick.page }
+    else if code == ']' && c.quick.bank+c.quick.page < c.quick.names.len() { c.quick.bank += c.quick.page }
+    else if code == '0' { let _ = c.quick.pending.remove(index) }
+    else if code == terminal.KEY_LEFT || code == 'k' || code == terminal.KEY_UP {
+        if c.quick.cursor > 0 { c.quick.cursor -= 1 }
+    } else {
+        let name = ""
+        if code >= '1' && code <= '9' {
+            if (code-'1').to_u64() >= c.quick.page { return false }
+            name = c.quick.names.get_cloned(c.quick.bank+(code-'1').to_u64()) ?? return false
+        } else if code == 's' { name = c.hints.names.get_cloned(0) ?? return false }
+        else if code != terminal.KEY_RIGHT && code != 'j' && code != terminal.KEY_DOWN { return false }
+        if !name.is_empty() { let _ = c.quick.pending.insert(index, name.clone()) }
+        if c.quick.cursor+1 < c.quick.posts.len() { c.quick.cursor += 1 }
+        else { c.message = "Last post · Enter review" }
+    }
+    false
+}
+
+pub fn draw_quick(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
+    let q = s.catalog.quick
+    let chosen = q.pending.lookup(q.posts[q.cursor]) ?? "—"
+    line(mut v, if p.da { " Hurtig tildeling · ${q.cursor+1}/${q.posts.len()} · ${q.pending.len()} afventer" } else { " Quick · ${q.cursor+1}/${q.posts.len()} · ${q.pending.len()} pending" }, p.accent, p.panel, true)
+    line(mut v, if p.da { " Kategori: $chosen" } else { " Category: $chosen" }, p.blue, p.base, true)
+    let wide = cols >= 72
+    let end = std.num.min(q.bank+q.page, q.names.len())
+    let compact = !wide
+    if compact {
+        for i in q.bank..end { line(mut v, " ${i-q.bank+1} ${q.names[i]}", p.green, p.base, false) }
+    }
+    v.row(.{ width: .Fill, height: .Fill }) { mut v =>
+        if !compact {
+            v.col(.{ width: .Fixed { cells: 26 }, height: .Fill, clip: true }) { mut v =>
+                for i in q.bank..end {
+                    choice(mut v, "${i-q.bank+1} ${q.names[i]}", chosen == q.names[i], p)
+                }
+            }
+        }
+        let height = if compact { rows-4-(end-q.bank) } else { rows-5 }
+        catalog_preview(s, mut v, p, if compact { cols } else { cols-26 }, height)
+    }
+    let hint = if !s.catalog.message.is_empty() { printable(tr(p.da, s.catalog.message)) } else { if p.da { "1–${end-q.bank} vælg   [ ] flere   s forslag   0 ryd   ←/→ forrige/spring over" } else { "1–${end-q.bank} assign   [ ] more   s top suggestion   0 clear   ←/→ previous/skip" } }
+    line(mut v, " $hint", p.muted, p.base, false)
+    let footer = if q.discard { if p.da { "Kassér? y ja   Esc behold" } else { "Discard? y yes   Esc keep" } } else { if p.da { "Enter gennemgå   Esc tilbage   ? hjælp" } else { "Enter review   Esc back   ? help" } }
+    line(mut v, " $footer", p.yellow, p.panel, true)
+}

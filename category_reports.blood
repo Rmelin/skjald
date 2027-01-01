@@ -1,0 +1,159 @@
+namespace skjald
+
+pub fn catalog_help(mut c: Catalog, tax: Taxonomies) {
+    c.help = true
+    c.scroll = 0
+    c.report = []
+    if c.panel == "Quick" {
+        c.report = [
+            "1–9  Assign and advance",
+            "[ ]  More categories",
+            "s    Use the first suggestion",
+            "0    Clear this assignment",
+            "← →  Previous / skip",
+            "Enter  Review all pending edits",
+            "Esc  Leave without saving",
+            "Only uncategorized posts in the current results and selection are included.",
+            "Suggestions use local titles, tags and body words. Check before saving.",
+        ]
+    } else if c.panel == "Statistics" {
+        c.report = ["[ ]  Choose a year or all years", "↑↓   Scroll   g/G top/end",
+            "Counts include drafts and microposts. Years use the post date.",
+            "Percentages use all posts in the period. Multiple categories can overlap.",
+            "Inactive means the latest date is more than 365 days ago."]
+    } else if c.panel == "Health" {
+        c.report = ["↑↓   Scroll   g/G top/end", "Possible duplicates share a spelling or ending.",
+            "Esc  Return to Categories", "m    Review a site-wide merge", "K    Open Tags from dashboard"]
+    } else if !c.mode.is_empty() {
+        c.report = ["Space  Toggle a name", "Enter  Continue to review", "Esc    Cancel"]
+        if c.mode == "Rename / merge" { c.report.push("Pick source names, then enter one target. This affects the entire site.") }
+        else if c.mode == "Convert tags" { c.report.push("Chosen tags move to categories on selected posts.") }
+        else if c.mode == "Copy to notes" { c.report.push("Only add chosen Hugo categories to matched notes. Keep other values.") }
+        else if c.mode != "Remove" { c.report.push("n  Enter a new name") }
+    } else {
+        c.report = ["Tab  Switch groups/posts", "↑↓   Move   g/G top/end", "/    Search posts", "P    Expand or close preview",
+            "Space  Toggle a post", "A    Select all shown", "0    Clear all selections",
+            "a    Add to selection", "n    Create and add", "r    Remove from selection", "p    Replace on selection",
+            "m    Rename / merge site-wide"]
+        if !c.tags {
+            c.report.push("q    Quick categorization")
+            c.report.push("s    Toggle local suggestions")
+            c.report.push("H    Category health")
+            c.report.push("T    Statistics by year")
+            c.report.push("b    Copy categories to notes")
+        } else if tax.categories { c.report.push("v    Convert tags to categories") }
+        c.report.push("Esc  Back   W then u to undo from dashboard")
+    }
+}
+
+priv fn report_day(post: Post) -> str {
+    if post.date.len() < 10 || post.date.floor_char_boundary(10) != 10 { return "" }
+    let day = post.date[0..10].clone()
+    let _ = std.time.parse_date(day) ?? return ""
+    day
+}
+
+priv fn category_health(mut c: Catalog, posts: Vec<Post>) {
+    let tagged: u64 = 0
+    for post in posts {
+        if post_terms(post, false).is_empty() && !post_terms(post, true).is_empty() { tagged += 1 }
+    }
+    let singles: Vec<str> = []
+    let similar: Vec<str> = []
+    let first: Map<str, str> = Map.new()
+    for name in c.names {
+        if c.counts.lookup(name) == .Some(1) { singles.push(name.clone()) }
+        let key = slugify(name).replace("-", "")
+        if key.is_empty() { continue }
+        if key.len() >= 5 && (key.ends_with("s") || key.ends_with("r")) {
+            key = key[0..key.len()-1].clone()
+        }
+        if first.lookup(key) is .Some(other) { similar.push("$other / $name") }
+        else { let _ = first.insert(key.clone(), name.clone()) }
+    }
+    c.report = if c.da { ["Uden kategori: ${c.missing}", "Tags uden kategorier: $tagged",
+        "Flere kategorier: ${c.multiple}", "Brugt én gang: ${singles.len()}", "Mulige dubletter: ${similar.len()}"] }
+        else { ["Uncategorized: ${c.missing}", "Tagged without categories: $tagged",
+        "Multiple categories: ${c.multiple}", "Used once: ${singles.len()}", "Possible duplicates: ${similar.len()}"] }
+    for pair in similar { c.report.push("  $pair") }
+    if !singles.is_empty() { c.report.push(if c.da { "Brugt én gang" } else { "Used once" }) }
+    for name in singles { c.report.push("  $name") }
+}
+
+priv fn category_stats(mut c: Catalog, posts: Vec<Post>, today: str) {
+    let year = c.years[c.year]
+    let count: Map<str, u64> = Map.new()
+    let latest: Map<str, str> = Map.new()
+    let titles: Map<str, str> = Map.new()
+    let total: u64 = 0
+    for post in posts {
+        let day = report_day(post)
+        if c.year != 0 && !day.starts_with(year) { continue }
+        total += 1
+        for name in post_terms(post, false) {
+            let n = count.lookup(name) ?? 0
+            let _ = count.insert(name.clone(), n+1)
+            if std.text.cmp(day, latest.lookup(name) ?? "") is .Greater {
+                let _ = latest.insert(name.clone(), day.clone())
+                let _ = titles.insert(name.clone(), post_label(post))
+            }
+        }
+    }
+    let names = count.keys()
+    names.sort_by_key { name => total - (count.lookup(name) ?? 0) }
+    c.report = if c.da { ["${tr(true, year)} · $total indlæg · ${names.len()} kategorier", "Indlæg · Andel · Kategori · Seneste indlæg"] }
+        else { ["$year · ${counted(total, "post")} · ${names.len()} categories", "Posts · Share · Category · Latest post"] }
+    let cutoff = shift_day(today, -365, 0)
+    for name in names {
+        let n = count.lookup(name) ?? 0
+        let day = latest.lookup(name) ?? ""
+        let flag = if c.year == 0 && !day.is_empty() && std.text.cmp(day, cutoff) is .Less { if c.da { " · inaktiv" } else { " · inactive" } } else { "" }
+        let last = if day.is_empty() { if c.da { "uden dato" } else { "undated" } } else { "$day · ${titles.lookup(name) ?? ""}" }
+        c.report.push("$n · ${n*100/total}% · $name$flag · $last")
+    }
+}
+
+pub fn refresh_report(mut c: Catalog, posts: Vec<Post>, today: str) {
+    c.scroll = 0
+    if c.panel == "Health" { category_health(mut c, posts) }
+    else { category_stats(mut c, posts, today) }
+}
+
+pub fn open_report(mut c: Catalog, posts: Vec<Post>, today: str, code: u32) {
+    c.panel = if code == 'H' { "Health" } else { "Statistics" }
+    if c.panel == "Statistics" && c.years.is_empty() {
+        let years: Set<str> = Set.new()
+        for post in posts {
+            let day = report_day(post)
+            if !day.is_empty() { let _ = years.insert(day[0..4].clone()) }
+        }
+        let sorted = years.items()
+        sorted.sort_by_key { year => year.clone() }
+        c.years.push("All years")
+        for year in sorted { c.years.push(year.clone()) }
+    }
+    refresh_report(mut c, posts, today)
+}
+
+pub fn report_key(mut c: Catalog, posts: Vec<Post>, today: str, code: u32) {
+    if code == terminal.KEY_ESCAPE { c.panel = ""
+        c.report.clear()
+    } else if code == 'H' || code == 'T' { open_report(mut c, posts, today, code) }
+    else if c.panel == "Statistics" && (code == '[' || code == ']') {
+        let step = if code == ']' { 1u64 } else { c.years.len()-1 }
+        c.year = (c.year+step) % c.years.len()
+        refresh_report(mut c, posts, today)
+    } else { catalog_move(mut c.scroll, code, c.report.len()) }
+}
+
+pub fn draw_report(c: Catalog, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    let label = if c.help { "Help" } else { c.panel.clone() }
+    line(mut v, " ${tr(p.da, c.label)} · ${tr(p.da, label)}", p.accent, p.panel, true)
+    for i in c.scroll..std.num.min(c.scroll+rows-2, c.report.len()) {
+        let row = if c.help { tr(p.da, c.report[i]) } else { c.report[i].clone() }
+        line(mut v, " ${printable(row)}", p.text, p.base, false)
+    }
+    v.spacer(.Fill, .Fill)
+    let years = if c.panel == "Statistics" && !c.help { if p.da { " [ ] år  " } else { " [ ] year  " } } else { "" }
+    line(mut v, if p.da { "$years ↑↓ rul   ? hjælp   Esc tilbage" } else { "$years ↑↓ scroll   ? help   Esc back" }, p.muted, p.panel, false)
+}

@@ -2,7 +2,8 @@
 
 Start with the [installation guide](docs/install.md). For a larger change,
 describe the user workflow and the expected result before opening a PR.
-Keep documentation and interface copy in English.
+Keep the technical reference in English. Provide Danish and English
+interface text and user guide chapters.
 
 ## Local checks
 
@@ -27,6 +28,7 @@ python3 tests/preview.py
 python3 tests/setup.py
 python3 tests/workflow.py
 python3 tests/taxonomy.py
+python3 tests/category_sync.py
 python3 tests/quarantine.py
 python3 tests/kitty.py
 python3 tests/repairs.py
@@ -49,3 +51,9 @@ Changes that replace content need tests for cancellation and intervening edits.
   and tour with tmux, rsvg-convert and ImageMagick. Omit `--gif` for SVG only.
   Update `docs/version.svg` alongside the source version.
 - For security concerns, follow [SECURITY.md](SECURITY.md).
+
+## User guides
+
+Edit `docs/manual-da.md` and `docs/manual-en.md` together, then run
+`python3 scripts/manual.py` to refresh `manual_text.blood` before building.
+CI checks the embedded chapters with `python3 scripts/manual.py --check`.

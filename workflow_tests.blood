@@ -1,6 +1,6 @@
 namespace skjald
 
-test "metadata changes preserve the body and unrelated YAML and normalize simple lists" {
+test "metadata changes preserve the body, unrelated YAML and block list style" {
     let raw = "---\ntitle: Old\ntags:\n  - Blue\n  - Sky\ncategory: Notes\ndraft: true\ncustom: 7 # keep\n---\n\n# Essay\n---\n"
     let .Some(form) = read_metadata("a.md", raw) else { assert false
         return
@@ -15,7 +15,7 @@ test "metadata changes preserve the body and unrelated YAML and normalize simple
     assert plan.rows[0].contains("next build")
     let out = plan.items[0].after
     assert out.contains("title: \"New: Æble\"") && out.contains("category: \"New day\"")
-    assert out.contains("tags: [\"Blue\",\"Coast\"]")
+    assert out.contains("tags:\n  - Blue\n  - Coast")
     assert out.ends_with("custom: 7 # keep\n---\n\n# Essay\n---\n")
 }
 

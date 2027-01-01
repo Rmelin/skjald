@@ -530,9 +530,9 @@ selection. Selected posts stay selected across filters.
 - In Tags, `v` moves chosen tags to categories on selected posts. It removes
   those tags and keeps unrelated tags and existing categories.
 
-Enter opens the diff. Review with `j`/`k`, then `y` to save or Esc to
+Enter starts review. Scroll with `j`/`k`, then press `y` to save or Esc to
 cancel. `W` then `u` reviews undo for the latest batch. Writes use local
-backups and affect Hugo files only. Complex YAML, TOML and JSON can
+backups. Complex YAML, TOML and JSON can
 appear in the overview but require manual editing. A scalar `category`
 can hold one value. A blocked change stops the proposal before approval.
 
@@ -540,6 +540,79 @@ Press `E`, then PgUp for **Taxonomies**. Defaults enable both fields and
 allow multiple categories. Each site can hide either field, require a
 category, limit categories to one and prefill new drafts. Disabled fields
 remain in existing posts. These settings do not change Hugo configuration.
+
+#### Save categories to Hugo and notes
+
+On sites with Obsidian or Markdown notes, **Category sync** under
+`E` → PgUp → **Taxonomies** controls category changes from Categories,
+quick categorization, tag conversion and the metadata editor:
+
+- **Ask every time** (default): `b` for both files or `h` for Hugo only.
+- **Hugo and Obsidian** (or **Hugo and notes**): review both together.
+- **Hugo only**: leave notes unchanged.
+
+Check the destination and file paths above each diff before pressing `y`.
+Only categories are mirrored. Each file keeps its own body, tags, links,
+line endings and existing simple YAML list style. Empty lists use `[]`.
+Both originals are backed up before paired edits. Each replacement is atomic
+individually; after an interruption check both files and repair history.
+
+Paired edits require an unambiguous source note and Hugo `index.md` bundle
+using the same mapping as note sync. Mismatched categories or conflicting
+edits stop the operation. For standalone Hugo posts, choose Hugo only.
+
+**Already added a category in Hugo?** In Categories, mark the post with
+Space, press `b`, select the missing category with Space and press Enter.
+Review the note diff and press `y`. This explicit copy adds only the
+chosen categories already present in each selected Hugo post. It preserves
+other categories and leaves Hugo untouched. It never resolves outstanding
+full-note sync differences automatically.
+
+#### Preview and suggestions
+
+At 108 columns, Categories shows groups, posts and a Markdown preview side
+by side. At 19 rows or more, local covers can appear above the text. Press
+`P` for a wider preview, including on small screens. Press `?` for help
+with the current view and `Esc` to return.
+
+Press `s` in Categories for up to three suggestions. The first request
+indexes words from categorized posts on the current site. Titles and tags
+carry more weight than body text. Shared words appear beside each suggestion.
+Existing tags can inform suggestions even if the Tags field is hidden.
+The index stays in memory. Nothing is sent to a service.
+
+When creating an article or micropost, type part of a category name.
+Prefix matches come first, followed by other matches. Use ↑/↓ to select,
+Tab to insert the original spelling, or → to keep what you typed and move
+on. Type a comma to start another category.
+
+#### Quick categorization
+
+1. Press `c`, then `q`. The queue includes uncategorized posts in the
+   current results. If you selected posts, only matching selections enter
+   the queue. Create a first category with `n` if the site has none.
+2. Press a displayed number to assign one category and advance. Most-used
+   categories come first. Use `[` / `]` for more, `s` to take the top
+   suggestion, → to skip, ← to go back and `0` to clear the current choice.
+3. Enter reviews all pending changes. Esc from review returns to the queue
+   with your choices intact. Press `y` in review to save the batch with
+   backups. From the dashboard, `W` then `u` reviews undo.
+
+To leave the queue without saving, press Esc and confirm discarding any
+pending choices. No posts are published.
+
+#### Category health and statistics
+
+In Categories, `H` shows missing and multiple categories, posts with
+tags but no categories, categories used once and possible spelling
+variants. Inspect these before using `m` to merge. The checks never merge
+names automatically.
+
+`T` ranks categories by post count and shows their share and latest
+dated post. Use `[` / `]` to cycle through years. Counts include drafts
+and microposts. Each category counts once per post, so percentages may
+overlap. Undated posts count only in **All years**. An **inactive** label
+means the latest recorded post date is more than 365 days old.
 
 ### Open a post folder or move a post to Trash
 
@@ -643,6 +716,12 @@ SKJALD_GRAPHICS=cells ./skjald
 
 ### Keyboard shortcuts
 
+Press uppercase `V` on the dashboard or choose **User guide** from `Ctrl+P`.
+Use `/` to search chapter titles and text, arrows to select and Enter to read.
+Use `[` and `]` for the previous or next result. Esc returns to the list.
+The [English](manual-en.md) and [Danish](manual-da.md) chapters are bundled
+in the executable. Lowercase `v` still starts the Hugo preview.
+
 | Key | Action |
 | --- | --- |
 | `j` / `k` or ↓ / ↑ | Move between sections, posts or settings |
@@ -662,6 +741,7 @@ SKJALD_GRAPHICS=cells ./skjald
 | `H` | Open deployment history; Enter shows details |
 | `/` | Search within the section; use Dashboard to search everything |
 | `Ctrl+P` | Find a command |
+| `V` / `Ctrl+L` | Open the offline guide / change language |
 | `a` | Edit selected post metadata |
 | `c` / `K` | Open Categories / Tags |
 | `*` / `z` | Pin a post or site / toggle favorite posts |
@@ -684,6 +764,15 @@ and longer text. Newlines in pasted form values become spaces.
 Below 66 columns or 13 rows, the sidebar collapses. Use `h` to return
 to section navigation, then `j` / `k` to change the section. The minimum
 size is 32 × 8. Use a larger window to see more of the help or preview.
+
+Choose **Settings → Language** and press Enter to switch between English
+(default) and Danish. `Ctrl+L` also switches languages on the dashboard
+and during initial setup. Exit normally to save dashboard preferences;
+in setup, save the site to keep the choice. `skjald language da` and
+`skjald language en` save immediately, even before first use. The choice
+applies to all sites in the same `SKJALD_HOME` via `appearance.json`.
+Shortcuts, CLI syntax, search operators and typed confirmations stay the same.
+Some diagnostics and command output remain in English.
 
 Settings offers Catppuccin Mocha (default), Catppuccin Latte and Nord.
 Disable the sidebar icons if your terminal font lacks Nerd Font glyphs.

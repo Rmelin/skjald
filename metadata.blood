@@ -17,6 +17,16 @@ priv fn list_key(key: str) -> bool {
     key == "tags" || key == "categories"
 }
 
+priv fn yaml_term(value: str) -> str {
+    let lower = fold(value)
+    let reserved: Vec<str> = ["on", "off", "yes", "no", "true", "false", "null", "y", "n"]
+    if reserved.contains(lower) { return std.json.encode(value) }
+    for ch in lower.chars() {
+        if (ch < 'a' || ch > 'z') && ch != 'æ' && ch != 'ø' && ch != 'å' && ch != ' ' { return std.json.encode(value) }
+    }
+    value.clone()
+}
+
 // The original header is retained. Only changed top-level fields are replaced.
 pub fn read_metadata(path: str, raw: str) -> Option<MetadataEdit> {
     let nl = if raw.starts_with("---\r\n") { "\r\n" } else { "\n" }
@@ -91,18 +101,36 @@ pub fn metadata_plan(form: MetadataEdit) -> Repairs {
             if old.contains("#") || old.starts_with("&") || old.starts_with("*") || old.starts_with("!") ||
                 old.starts_with(">") || old.starts_with("|") { return Repairs { error: manual.clone() } }
             if old.is_empty() && list_key(key) {
-                // Accept plain block sequences only. Never remove comments or
-                // continuation lines when converting a list to inline YAML.
+                // Retain original item spelling and indentation for block lists.
                 let count: u64 = 0
+                let original = terms(form.original[i])
+                let prefix = ""
+                let saved: Map<str, str> = Map.new()
                 for k in j+1..lines.len() {
                     let part = lines[k].trim()
                     if !part.starts_with("- ") { break }
                     if part.contains("#") || part.contains("&") || part.contains("*") ||
                         part.contains(">") || part.contains("|") || part.contains("!") { return Repairs { error: manual.clone() } }
+                    if count >= original.len() { return Repairs { error: manual.clone() } }
+                    let at = lines[k].find("- ") ?? return Repairs { error: manual.clone() }
+                    if count == 0 { prefix = lines[k][0..at+2].clone() }
+                    if !lines[k].starts_with(prefix) { return Repairs { error: manual.clone() } }
+                    let _ = saved.insert(original[count].clone(), lines[k].clone())
                     let _ = omitted.insert(k)
                     count += 1
                 }
-                if count != terms(form.original[i]).len() { return Repairs { error: manual.clone() } }
+                if count != original.len() { return Repairs { error: manual.clone() } }
+                let updated = terms(value)
+                if count > 0 && !updated.is_empty() {
+                    let block = line.clone()
+                    for name in updated {
+                        let row = saved.lookup(name) ?? "$prefix${yaml_term(name)}"
+                        block.push("$nl$row")
+                    }
+                    lines[j] = move block
+                    found = true
+                    continue
+                }
             } else if j + 1 < lines.len() {
                 let next = lines[j+1]
                 if next.starts_with(" ") || next.starts_with("- ") { return Repairs { error: manual.clone() } }
@@ -154,7 +182,7 @@ pub fn metadata_key(mut form: MetadataEdit, code: u32, kind: u8, ctrl: bool) -> 
 }
 
 pub fn draw_metadata(form: MetadataEdit, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
-    line(mut v, " Edit metadata", p.accent, p.panel, true)
+    line(mut v, if p.da { " Redigér metadata" } else { " Edit metadata" }, p.accent, p.panel, true)
     let page = rows - 6
     let start = form.field / page * page
     for i in start..std.num.min(start + page, form.keys.len()) {
@@ -165,10 +193,10 @@ pub fn draw_metadata(form: MetadataEdit, mut v: tui.View<u8>, p: Palette, rows: 
             let at = value.floor_char_boundary(value.len() - (cols - 22))
             value = "…${value[at..]}"
         }
-        choice(mut v, "${form.keys[i]}: $value$caret", form.field == i, p)
+        choice(mut v, "${tr(p.da, form.keys[i])}: $value$caret", form.field == i, p)
     }
     let hint = if !form.error.is_empty() { form.error.clone() }
         else if list_key(form.keys[form.field]) { "Comma-separated values" }
         else if form.field == 5 { "←/→ change draft status" } else { "Ctrl-U clear field" }
-    line(mut v, " $hint", p.yellow, p.base, false)
+    line(mut v, " ${tr(p.da, hint)}", p.yellow, p.base, false)
 }

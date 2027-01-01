@@ -290,6 +290,70 @@ test "live full-text search, Unicode backspace and escape" {
     assert s.visible.len() == 2
 }
 
+test "quick categorization stages different choices without changing posts or losing them on back" {
+    let s = fixture()
+    s.posts.push(Post { path: "other.md", micro: false, categories: ["Photo", "Travel"], title: "Camera and lens" })
+    s.posts[0].title = "Camera review"
+    key(mut s, 'c')
+    key(mut s, 'q')
+    assert s.catalog.quick.posts == [0u64, 1u64]
+    assert s.catalog.hints.names.contains("Photo") && s.catalog.hints.reasons[0].contains("camera")
+    key(mut s, '1')
+    key(mut s, '2')
+    assert s.catalog.quick.pending.lookup(0) == .Some("Photo")
+    assert s.catalog.quick.pending.lookup(1) == .Some("Travel")
+    assert s.posts[0].categories.is_empty() && s.posts[1].categories.is_empty()
+    key(mut s, terminal.KEY_LEFT)
+    key(mut s, '0')
+    assert !s.catalog.quick.pending.contains(0)
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, terminal.KEY_ESCAPE)
+    assert s.catalog.quick.pending.len() == 1
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, 'y')
+    assert s.catalog.panel.is_empty() && s.catalog.quick.pending.is_empty()
+}
+
+test "category reports count posts by date and keep possible duplicates distinct" {
+    let s = fixture()
+    s.posts[0].categories = ["Rejse", "Rejse"]
+    s.posts[0].date = "2024-06-05"
+    s.posts[1].categories = ["Rejser"]
+    s.posts[1].date = "2025-03-01"
+    s.cal.today = "2025-09-10"
+    key(mut s, 'c')
+    key(mut s, 'H')
+    assert s.catalog.report.contains("Possible duplicates: 1")
+    key(mut s, 'T')
+    assert s.catalog.report[2].contains("50% · Rejse · inactive")
+    key(mut s, ']')
+    assert s.catalog.report[0].starts_with("2024 · 1 post")
+    assert s.catalog.report[2].contains("100% · Rejse · 2024-06-05")
+    key(mut s, '?')
+    key(mut s, '?')
+    assert s.catalog.report[0].starts_with("2024")
+    key(mut s, ']')
+    assert s.catalog.report[2].contains("Rejser")
+}
+
+test "draft completion prefers prefixes, keeps prior categories and permits a new spelling" {
+    let s = fixture()
+    s.posts[0].categories = ["My photo", "Photo", "Photography", "News"]
+    key(mut s, 'n')
+    s.form.field = 2
+    s.form.values[2] = "News, ph"
+    assert completions(s.form) == ["Photo", "Photography", "My photo"]
+    key(mut s, terminal.KEY_DOWN)
+    key(mut s, terminal.KEY_TAB)
+    assert s.form.values[2] == "News, Photography"
+    key(mut s, terminal.KEY_RIGHT)
+    assert s.form.field == 3
+    s.form.field = 2
+    s.form.values[2] = "PH"
+    key(mut s, terminal.KEY_RIGHT)
+    assert s.form.field == 3 && s.form.values[2] == "PH"
+}
+
 test "help and switch site" {
     let s = fixture()
     key(mut s, '?')
@@ -383,6 +447,42 @@ test "file actions require a selected post and trash needs exact typed approval"
     assert s.operation == "trash-post"
 }
 
+test "offline guide searches chapter text and keeps dashboard shortcuts isolated" {
+    let s = fixture()
+    s.da = true
+    key(mut s, 'V')
+    assert s.manual.active && s.manual.matches.len() == 15
+    assert s.operation.is_empty() && preview_path(s, 120, 30).is_empty()
+    key(mut s, '/')
+    for c in "SØGEORD".chars() { key(mut s, c) }
+    assert s.manual.matches.len() == 1
+    key(mut s, terminal.KEY_ENTER)
+    prepare_manual(mut s.manual, palette(s.theme), 32, 8)
+    let app = tui.TestApp.new<u8>(32, 8)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Find, læs") && app.contains("Esc tilbage")
+    key(mut s, terminal.KEY_PAGE_DOWN)
+    assert s.manual.reader.offset == 6
+    key(mut s, 'p')
+    key(mut s, 'x')
+    key(mut s, 'v')
+    assert s.review.is_empty() && s.operation.is_empty()
+    key(mut s, '/')
+    for c in "zzzzzz".chars() { key(mut s, c) }
+    key(mut s, terminal.KEY_ENTER)
+    assert s.manual.matches.is_empty() && !s.manual.reading
+    key(mut s, terminal.KEY_ESCAPE)
+    key(mut s, terminal.KEY_ENTER)
+    key(mut s, ']')
+    assert s.manual.cursor == 1
+    key(mut s, '[')
+    assert s.manual.cursor == 0
+    key(mut s, 'q')
+    assert !s.manual.active
+    key(mut s, 'v')
+    assert s.operation == "preview"
+}
+
 test "theme and icon settings" {
     let s = fixture()
     change_section(mut s, 6)
@@ -392,6 +492,24 @@ test "theme and icon settings" {
     key(mut s, 'j')
     key(mut s, terminal.KEY_ENTER)
     assert s.icons
+    key(mut s, 'j')
+    key(mut s, terminal.KEY_ENTER)
+    assert s.da && s.changed && s.operation.is_empty()
+    s.commands.query = "indstillinger"
+    find_commands(mut s)
+    assert s.commands.items.contains("6  Åbn Indstillinger")
+    key(mut s, terminal.KEY_ENTER)
+    assert !s.da
+}
+
+test "language keeps content and operation names intact" {
+    let old = std.json.decode<Appearance>("{\"theme\":\"nord\",\"icons\":false}")?
+    assert old.language == "en" && !old.icons
+    assert tr(true, "Categories") == "Kategorier"
+    assert tr(false, "Categories") == "Categories"
+    assert event_label(true, "12:00 Scheduled · Expires") == "12:00 Planlagt · Expires"
+    assert cli_help(true).contains("Vælg dansk eller engelsk")
+    assert cli_help(false).contains("Choose Danish or English")
 }
 
 test "publish hotkey needs a separate review before leaving the dashboard" {

@@ -8,7 +8,20 @@ pub fn severity(issue: str) -> str {
     }
 }
 
-pub fn suggestion(post: Post) -> str {
+pub fn suggestion(post: Post, da: bool = false) -> str {
+    if da {
+        return match post.issue {
+            "Empty file" => "Opret en tom kladde med titel og dato.",
+            "Missing front matter" => "Tilføj YAML til en kladde. Behold teksten.",
+            "Missing title" => "Foreslå en titel ud fra filnavnet.",
+            "Invalid draft flag" => "Sæt draft til true og kontrollér YAML.",
+            "Missing date" => "Foreslå en dato ud fra navnet eller seneste ændring.",
+            "Missing image" => "Vælg en erstatning for ${post.missing} under Medier.",
+            "Duplicate draft slug" => "Skift slug fra '${post.slug}' til '${post.proposed_slug}'. Behold som kladde.",
+            "Duplicate slug" => "Kontrollér '${post.slug}' i editoren og tjek udgivne links før omdøbning.",
+            _ => "Åbn filen i editoren og gennemgå den manuelt.",
+        }
+    }
     match post.issue {
         "Empty file" => "Create an empty draft with a title and date.",
         "Missing front matter" => "Add a YAML draft header. Keep the existing body.",

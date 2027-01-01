@@ -59,8 +59,9 @@ pub fn execute(args: Args, home: str, now: std.time.Timestamp = std.time.Timesta
     let n = a.len()
     let op = a.get_cloned(0) ?? "help"
     let sub = a.get_cloned(1) ?? ""
+    let da = if read_appearance(std.path.join(home, "appearance.json")) is .Some(pref) { pref.language == "da" } else { false }
     if op == "help" {
-        std.sys.Stdio.write_out(usage())?
+        std.sys.Stdio.write_out(cli_help(da))?
         return 0
     }
     if (args.drafts || args.micro) && op != "list" && op != "search" { return problem(usage()) }
@@ -74,7 +75,7 @@ pub fn execute(args: Args, home: str, now: std.time.Timestamp = std.time.Timesta
         if !std.sys.Fs.exists(path)? {
             save_config(path, Config { active: "", sites: [] })?
         }
-        std.sys.Stdio.write_out("Configuration: $path\n")?
+        std.sys.Stdio.write_out(if da { "Konfiguration: $path\n" } else { "Configuration: $path\n" })?
         return 0
     }
     let .Some(cfg) = load_config(path) else { return problem("Missing or invalid $path. Run skjald init or check the JSON.") }
@@ -111,7 +112,7 @@ pub fn execute(args: Args, home: str, now: std.time.Timestamp = std.time.Timesta
             cfg.active = a[2].clone()
         } else { return problem(usage()) }
         save_config(path, cfg)?
-        std.sys.Stdio.write_out("Active site: ${cfg.active}\n")?
+        std.sys.Stdio.write_out(if da { "Aktiv hjemmeside: ${cfg.active}\n" } else { "Active site: ${cfg.active}\n" })?
         return 0
     }
     if !((n == 1 && (op == "status" || op == "doctor" || op == "list")) ||
@@ -138,13 +139,14 @@ pub fn execute(args: Args, home: str, now: std.time.Timestamp = std.time.Timesta
     let t = summary(posts)
     if op == "doctor" {
         for p in posts {
-            if !p.issue.is_empty() { std.sys.Stdio.write_out("! ${p.issue}: ${printable(p.path)}\n")? }
+            if !p.issue.is_empty() { std.sys.Stdio.write_out("! ${tr(da, p.issue)}: ${printable(p.path)}\n")? }
         }
     }
     let hugo = tool(["hugo", "version"])
     let git = tool(["git", "--version"])
     let branch = tool(["git", "-C", site.root.clone(), "rev-parse", "--abbrev-ref", "HEAD"])
-    std.sys.Stdio.write_out("Site: ${site.name}\nRoot: ${site.root}\nHugo: $hugo\nGit: $git\nBranch: $branch\nArticles: ${t.articles}\nMicroposts: ${t.micro}\nDrafts: ${t.drafts}\nWarnings: ${t.issues}\n")?
+    std.sys.Stdio.write_out(if da { "Hjemmeside: ${site.name}\nMappe: ${site.root}\nHugo: $hugo\nGit: $git\nGren: $branch\nArtikler: ${t.articles}\nMikroindlæg: ${t.micro}\nKladder: ${t.drafts}\nAdvarsler: ${t.issues}\n" }
+        else { "Site: ${site.name}\nRoot: ${site.root}\nHugo: $hugo\nGit: $git\nBranch: $branch\nArticles: ${t.articles}\nMicroposts: ${t.micro}\nDrafts: ${t.drafts}\nWarnings: ${t.issues}\n" })?
     if op == "doctor" {
         for post in posts {
             if !post.issue.is_empty() && severity(post.issue) != "Info" { return 1 }
@@ -262,13 +264,25 @@ pub fn dispatch(args: Args, home: str) -> u8
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let argv = std.os.args()
+    let home = std.sys.Env.var("SKJALD_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".config/skjald")
     if argv.contains("--help") || argv.contains("-h") || argv.contains("--version") {
-        let text = if argv.contains("--version") { "skjald $VERSION\n" } else { "${usage()}skjald setup                 Configure the first or active site in a terminal\n" }
+        let text = if argv.contains("--version") { "skjald $VERSION\n" } else {
+            let prefs = read_appearance(std.path.join(home, "appearance.json"))
+            let da = if prefs is .Some(a) { a.language == "da" } else { false }
+            cli_help(da)
+        }
         std.sys.Stdio.write_out(text) ?? return 1
         return 0
     }
-    let home = std.sys.Env.var("SKJALD_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".config/skjald")
     if !home.starts_with("/") { return problem("Set SKJALD_HOME to an absolute path.") }
+    if !argv.is_empty() && argv[0] == "language" {
+        if argv.len() != 2 || (argv[1] != "da" && argv[1] != "en") { return problem("skjald language da|en") }
+        let a = read_appearance(std.path.join(home, "appearance.json")) ?? Appearance { theme: "mocha", icons: true }
+        a.language = argv[1].clone()
+        if !store_appearance(home, a) { return problem("Cannot save language.") }
+        std.sys.Stdio.write_out(if a.language == "da" { "Sprog: Dansk\n" } else { "Language: English\n" }) ?? return 1
+        return 0
+    }
     let setup = argv.len() == 1 && argv[0] == "setup"
     if setup && (!std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) { return problem("Setup requires an interactive terminal.") }
     if (argv.is_empty() || setup) && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) {

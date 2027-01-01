@@ -4,17 +4,37 @@ namespace skjald
 pub struct Appearance {
     theme: str,
     icons: bool,
+    language: str = "en",
 }
 
 pub fn read_appearance(path: str) -> Option<Appearance> needs { std.sys.Fs } {
     let text = std.sys.Fs.read_text(path) ?? return .None
     let a = std.json.decode<Appearance>(text) ?? return .None
+    if a.language != "en" && a.language != "da" { return .None }
     if a.theme != "latte" && a.theme != "mocha" && a.theme != "nord" { return .None }
     .Some(move a)
 }
 
+pub fn store_appearance(home: str, a: Appearance) -> bool needs { std.sys.Fs } {
+    let path = std.path.join(home, "appearance.json")
+    if !(std.sys.Fs.exists(home) ?? return false) {
+        let parent = std.path.parent(home) ?? return false
+        std.sys.Fs.make_dir_all(parent) ?? return false
+        std.sys.Fs.create_dir_mode(home, 448u32) ?? return false
+    }
+    if (std.sys.Fs.exists(path) ?? return false) && read_appearance(path).is_none() { return false }
+    let f = std.sys.AtomicFile.create(path, 384u32) ?? return false
+    f.write_all(std.json.encode_pretty(a)) ?? {
+        std.sys.AtomicFile.abort(move f)
+        return false
+    }
+    std.sys.AtomicFile.commit(move f) ?? return false
+    true
+}
+
 @derive(Copy)
 pub struct Palette {
+    da: bool = false,
     base: ui.tokens.PackedColor,
     panel: ui.tokens.PackedColor,
     edge: ui.tokens.PackedColor,

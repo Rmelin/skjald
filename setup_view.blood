@@ -7,6 +7,7 @@ priv fn choices(index: u64) -> Vec<str> {
         9 => ["webp", "original"],
         18 | 19 | 24 | 28 | 29 | 30 | 31 => ["false", "true"],
         21 => ["none", "local", "rsync", "script"],
+        33 => ["ask", "both", "hugo"],
         _ => [],
     }
 }
@@ -82,12 +83,19 @@ priv fn setup_hint(i: u64) -> str {
         28 | 29 => "←/→ show or hide · existing values are preserved",
         30 | 31 => "←/→ change category rules for drafts and edits",
         32 => "Optional · one category for new drafts",
+        33 => "←/→ choose where to save category edits on sites with notes",
         _ => "Ctrl-U clear · Tab next",
     }
 }
 
 pub fn draw_setup(form: Setup, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
-    let top = if form.review { "Review settings · y save · Esc back" } else { form.title.clone() }
+    let top = if form.review { if p.da { "Gennemgå indstillinger · y gem · Esc tilbage" } else { "Review settings · y save · Esc back" } } else { form.title.clone() }
+    if !form.review {
+        if p.da {
+            top = if top.starts_with("Edit site · ") { "Redigér hjemmeside · ${top[13..]}" } else { tr(true, top) }
+        }
+        top = if p.da { "Ctrl+L English · $top" } else { "Ctrl+L Dansk · $top" }
+    }
     line(mut v, " $top", p.accent, p.panel, true)
     if form.review {
         v.col(.{ width: .Fill, height: .Fill, clip: true }) { mut v =>
@@ -95,20 +103,27 @@ pub fn draw_setup(form: Setup, mut v: tui.View<u8>, p: Palette, rows: u64, cols:
                 v.text(" ${printable(form.rows[i])}", .{ width: .Fill, wrap: true, foreground: p.text })
             }
         }
-        line(mut v, " j/k scroll · y save · Esc back", p.muted, p.panel, false)
+        line(mut v, if p.da { " j/k rul · y gem · Esc tilbage" } else { " j/k scroll · y save · Esc back" }, p.muted, p.panel, false)
         return
     }
     let labels = setup_labels()
     let active = form.field
     let group: u64 = if active < 9 { 0 } else if active < 16 { 9 } else if active < 21 { 16 } else if active < 28 { 21 } else { 28 }
-    let limit: u64 = if group == 0 { 9 } else if group == 9 { 16 } else if group == 16 { 21 } else if group == 21 { 28 } else { 33 }
+    let limit: u64 = if group == 0 { 9 } else if group == 9 { 16 } else if group == 16 { 21 } else if group == 21 { 28 } else { 34 }
     let heading = if group == 0 { "1/5  Site & content" } else if group == 9 { "2/5  Images & draft fields" }
         else if group == 16 { "3/5  Preview & Git" } else if group == 21 { "4/5  Deployment" } else { "5/5  Taxonomies" }
-    line(mut v, " $heading    ·    PgUp/PgDn sections", p.blue, p.base, true)
+    line(mut v, if p.da { " ${tr(true, heading)}    ·    PgUp/PgDn afsnit" } else { " $heading    ·    PgUp/PgDn sections" }, p.blue, p.base, true)
     let page = rows - 4
     let start = group + ((active - group) / page) * page
     for i in start..std.num.min(start + page, limit) {
         let value = printable(form.values[i])
+        if i == 33 {
+            value = match value {
+                "ask" => "Ask every time",
+                "both" => if form.values[6] == "obsidian" { "Hugo and Obsidian" } else { "Hugo and notes" },
+                _ => "Hugo only",
+            }
+        }
         if value.is_empty() {
             value = match i {
                 3 => "(disabled)",
@@ -116,24 +131,25 @@ pub fn draw_setup(form: Setup, mut v: tui.View<u8>, p: Palette, rows: u64, cols:
                 _ => "",
             }
         }
+        if form.values[i].is_empty() || !setup_text_field(i) { value = tr(p.da, value) }
         if (i == active || value.starts_with("/")) && value.len() > cols - 24 {
             let end = value.len()
             let at = value.floor_char_boundary(end - (cols - 24))
             value = "…${value[at..]}"
         }
-        let label = labels[i].clone()
+        let label = tr(p.da, labels[i])
         while label.len() < 16 { label.push(" ") }
         let mark = if i != active { "" } else if !setup_text_field(i) { "  ◀ ▶" } else { "▏" }
         choice(mut v, "$label $value$mark", i == active, p)
     }
     v.spacer(.Fill, .Fill)
     let hint = if form.message.is_empty() { setup_hint(active) } else { printable(form.message) }
-    line(mut v, " $hint", p.yellow, p.base, false)
+    line(mut v, " ${tr(p.da, hint)}", p.yellow, p.base, false)
     let action = if active == 1 { "detect" } else if active == 0 && form.values[1].is_empty() { "next" } else { "review" }
-    line(mut v, " ${active+1}/${labels.len()}  Tab/↑↓ move   ←→ choose   Ctrl-U clear   Enter $action   Esc cancel", p.muted, p.panel, false)
+    line(mut v, if p.da { " ${active+1}/${labels.len()}  Tab/↑↓ flyt   ←→ vælg   Ctrl-U ryd   Enter ${tr(true, action)}   Esc annullér" } else { " ${active+1}/${labels.len()}  Tab/↑↓ move   ←→ choose   Ctrl-U clear   Enter $action   Esc cancel" }, p.muted, p.panel, false)
 }
 
-priv fn review_setup(mut form: Setup, site: Site, adding: bool) {
+priv fn review_setup(mut form: Setup, site: Site, adding: bool, da: bool) {
     form.rows.clear()
     form.scroll = 0
     let labels = setup_labels()
@@ -143,8 +159,8 @@ priv fn review_setup(mut form: Setup, site: Site, adding: bool) {
     for i in 0..labels.len() {
         if !adding && values[i] == form.original[i] { continue }
         if adding && values[i].is_empty() && i != 3 { continue }
-        let value = if values[i].is_empty() { "(empty)" } else { values[i].clone() }
-        let row = if adding { "${labels[i]}: $value" } else { "${labels[i]}: ${form.original[i]} -> $value" }
+        let value = if values[i].is_empty() { tr(da, "(empty)") } else { values[i].clone() }
+        let row = if adding { "${tr(da, labels[i])}: $value" } else { "${tr(da, labels[i])}: ${form.original[i]} -> $value" }
         form.rows.push(move row)
     }
     form.review = true
@@ -168,6 +184,9 @@ pub fn setup_session(home: str, adding: bool, theme: str) -> Outcome needs {
     let s = Screen { name: "Settings", git: "", branch: "", sites: [], posts: [], totals: Totals {}, theme: theme.clone(),
         setup: Setup { active: true, title: move title, values: values.clone(), original: move values } }
     let user = std.sys.Env.var("HOME") ?? ""
+    let prefs = std.path.join(home, "appearance.json")
+    let appearance = read_appearance(prefs) ?? Appearance { theme: theme.clone(), icons: true }
+    s.da = appearance.language == "da"
     loop {
         s.setup.request = ""
         if run_screen(mut s) != 0 { return Outcome { error: "Terminal unavailable." } }
@@ -185,7 +204,7 @@ pub fn setup_session(home: str, adding: bool, theme: str) -> Outcome needs {
             if !fresh && setup_values(site) == s.setup.original { s.setup.message = "No changes. Esc to close."
                 continue
             }
-            review_setup(mut s.setup, site, fresh)
+            review_setup(mut s.setup, site, fresh, s.da)
             continue
         }
         cfg.active = site.name.clone()
@@ -197,6 +216,10 @@ pub fn setup_session(home: str, adding: bool, theme: str) -> Outcome needs {
         }
         let error = store_setup(home, original, cfg) ?? return Outcome { error: "Cannot save settings. Check permissions." }
         if !error.is_empty() { return Outcome { error: move error } }
+        if s.changed {
+            appearance.language = if s.da { "da" } else { "en" }
+            if !store_appearance(home, appearance) { return Outcome { error: "Site saved. Cannot save language." } }
+        }
         return Outcome { path: cfg.active.clone() }
     }
 }

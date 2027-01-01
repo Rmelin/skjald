@@ -2,6 +2,7 @@ namespace skjald
 
 @derive(std.Json)
 pub struct RepairRecord {
+    article: str = "",
     batch: str,
     at: str,
     action: str,
@@ -13,6 +14,8 @@ pub struct RepairRecord {
 }
 
 pub struct Repair {
+    article: str = "",
+    article_hash: str = "",
     path: str,
     issue: str,
     action: str = "fix",
@@ -170,6 +173,10 @@ pub fn repair_diff(mut plan: Repairs) {
         }
         count += 1
         let parts: Vec<str> = [item.path.clone(), item.action.clone(), item.issue.clone(), digest(item.before), digest(item.after)]
+        if !item.article.is_empty() {
+            parts.push(item.article.clone())
+            parts.push(item.article_hash.clone())
+        }
         keys.push(std.json.encode(parts))
         if item.action == "ignore" || item.action == "unignore" {
             plan.rows.push("  Change warning visibility only. Content unchanged.")
@@ -203,11 +210,16 @@ pub fn plan_repairs(home: str, site: Site, posts: Vec<Post>, target: str, action
             if r.reverted || r.action == "undo" || r.action == "unignore" { continue }
             if plan.batch.is_empty() { plan.batch = r.batch.clone() }
             if r.batch != plan.batch { continue }
-            let indexed = find_post(posts, r.path)
-            if indexed.path != r.path { return Repairs { error: "Original post no longer indexed." } }
+            let path = if r.action == "note" { r.article.clone() } else { r.path.clone() }
+            let indexed = find_post(posts, path)
+            if indexed.path != path || path.is_empty() { return Repairs { error: "Original post no longer indexed." } }
             let current = repair_read(r.path) ?? return Repairs { error: "Cannot read original path." }
             if digest(current) != r.after { return Repairs { error: "File changed after repair: ${r.path}. Undo stopped." } }
             let item = Repair { path: r.path.clone(), issue: r.issue.clone(), before: current.clone(), action: "undo" }
+            if r.action == "note" {
+                item.article = path.clone()
+                item.article_hash = digest(repair_read(path) ?? return Repairs { error: "Cannot verify Hugo post." })
+            }
             if r.action == "ignore" {
                 item.action = "unignore"
                 item.after = current.clone()
@@ -233,9 +245,11 @@ pub fn plan_repairs(home: str, site: Site, posts: Vec<Post>, target: str, action
     plan
 }
 
-priv fn safe_current(site: Site, item: Repair) -> bool needs { std.sys.Fs } {
+pub fn safe_current(site: Site, item: Repair) -> bool needs { std.sys.Fs } {
     let full = std.sys.Fs.resolve(item.path) ?? return false
-    for folder in [site.articles.clone(), site.micro.clone()] {
+    let folders: Vec<str> = if item.article.is_empty() { [site.articles.clone(), site.micro.clone()] }
+        else { [site.notes.clone()] }
+    for folder in folders {
         if folder.is_empty() || !item.path.starts_with("$folder/") { continue }
         let root = std.sys.Fs.resolve(folder) ?? return false
         if full != "$root${item.path[folder.len()..]}" || !full.starts_with("$root/") { return false }
@@ -291,13 +305,16 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
     let posts = collect(site, "", false)?
     inspect_posts(home, site, mut posts)
     if !plan.batch.is_empty() && plan_repairs(home, site, posts, "", "undo", "").token != plan.token { return "History changed. Review again." }
+    let clean: Vec<CategoryPair> = []
+    let conflict = verify_category_pairs(home, site, plan, mut clean)
+    if !conflict.is_empty() { return conflict }
     let backups = std.path.join(home, "backups")
     if !std.sys.Fs.exists(backups)? { std.sys.Fs.create_dir_mode(backups, 448u32)? }
     if std.sys.Fs.lstat(backups)?.kind != .Dir { return "Unsafe backup directory." }
     for item in plan.items {
         if !item.reason.is_empty() { continue }
         if !safe_current(site, item) || !validate_repair(item).is_empty() { return "Unsafe or changed file: ${item.path}" }
-        let valid = false
+        let valid = !item.article.is_empty() && (item.action == "note" || (item.action == "undo" && !plan.batch.is_empty()))
         for post in posts {
             if post.path != item.path { continue }
             if item.action == "metadata" {
@@ -350,9 +367,10 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
             }
         }
         let row = RepairRecord { batch: batch.clone(), at: std.time.format_rfc3339(now), action: item.action.clone(),
+            article: item.article.clone(),
             path: item.path.clone(), issue: item.issue.clone(), before: digest(item.before), after: digest(item.after) }
         records.insert(0, move row) ?? return "Cannot update history."
         std.sys.Fs.write_atomic(log, std.json.encode_pretty(records)) ?? return "Change saved but logging failed. Inspect backups."
     }
-    ""
+    update_category_pairs(home, site, clean)
 }

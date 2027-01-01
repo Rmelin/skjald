@@ -115,16 +115,16 @@ pub fn draw_calendar(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows
 priv fn draw_month(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, wide: bool) {
     let cal = s.cal
     let date = std.time.parse_date(cal.day) ?? {
-        line(mut v, " Check site timezone.", p.red, p.base, true)
+        line(mut v, if p.da { " Kontrollér hjemmesidens tidszone." } else { " Check site timezone." }, p.red, p.base, true)
         return
     }
     let first = std.time.add_days(date, 1 - date.day.to_i64())
     let offset = ((std.time.days_from_civil(first) + 700003) % 7).to_u64()
     let total = std.time.days_in_month(first.year, first.month).to_u64()
-    line(mut v, " ${std.time.month_long(date.month)} ${date.year} · ${cal.zone}", p.accent, p.panel, true)
+    line(mut v, " ${tr(p.da, std.time.month_long(date.month))} ${date.year} · ${cal.zone}", p.accent, p.panel, true)
     let space = rows - 6
     if rows >= 15 {
-        line(mut v, " Mo  Tu  We  Th  Fr  Sa  Su", p.muted, p.base, true)
+        line(mut v, if p.da { " Ma  Ti  On  To  Fr  Lø  Sø" } else { " Mo  Tu  We  Th  Fr  Sa  Su" }, p.muted, p.base, true)
         let weeks = (offset + total + 6) / 7
         for week in 0..weeks {
             v.row(.{ width: .Fill, height: .Fixed { cells: 1 } }) { mut v =>
@@ -157,25 +157,25 @@ priv fn draw_month(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, wide: 
     }
     if !wide { draw_agenda(s, mut v, p, space) }
     if (wide && rows >= 17) || (!wide && rows >= 19 && s.visible.len() + 3 < space) {
-        line(mut v, " • event   + multiple   * today", p.muted, p.base, false)
+        line(mut v, if p.da { " • begivenhed   + flere   * i dag" } else { " • event   + multiple   * today" }, p.muted, p.base, false)
         v.row(.{ width: .Fill, height: .Fixed { cells: 1 } }) { mut v =>
             for status in ["Published", "Scheduled", "Draft"] {
-                v.text(" $status", .{ foreground: entry_color(status, p) })
+                v.text(" ${tr(p.da, status)}", .{ foreground: entry_color(status, p) })
             }
         }
         v.row(.{ width: .Fill, height: .Fixed { cells: 1 } }) { mut v =>
             for status in ["Expires", "Expired"] {
-                v.text(" $status", .{ foreground: entry_color(status, p) })
+                v.text(" ${tr(p.da, status)}", .{ foreground: entry_color(status, p) })
             }
         }
-        if cal.omitted > 0 { line(mut v, " ${cal.omitted} undated/invalid", p.muted, p.base, false) }
+        if cal.omitted > 0 { line(mut v, if p.da { " ${cal.omitted} uden gyldig dato" } else { " ${cal.omitted} undated/invalid" }, p.muted, p.base, false) }
     }
 }
 
 priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
     let cal = s.cal
     let unit = if s.visible.len() == 1 { "event" } else { "events" }
-    line(mut v, " ${cal.day} · ${s.visible.len()} $unit", p.accent, p.panel, true)
+    line(mut v, " ${cal.day} · ${s.visible.len()} ${tr(p.da, unit)}", p.accent, p.panel, true)
     let start = (s.cursor / space) * space
     let i: u64 = 0
     for event in cal.entries {
@@ -184,14 +184,14 @@ priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
             let post = s.posts[event.index]
             let kind = if post.micro { "Micro" } else { "Article" }
             let status = event_status(event)
-            let label = "${event.clock} $status · $kind · ${post_label(post)}"
+            let label = "${event.clock} ${tr(p.da, status)} · ${tr(p.da, kind)} · ${post_label(post)}"
             if i == s.cursor { choice(mut v, label, true, p) }
             else { line(mut v, "   $label", entry_color(event.status, p), p.base, false) }
         }
         i += 1
     }
     if i == 0 {
-        let hint = if s.has_micro { " n article · m micro · D drafts" } else { " n article · D drafts" }
+        let hint = if s.has_micro { if p.da { " n artikel · m mikro · D kladder" } else { " n article · m micro · D drafts" } } else { if p.da { " n artikel · D kladder" } else { " n article · D drafts" } }
         line(mut v, hint, p.muted, p.base, false)
     }
     if !s.visible.is_empty() && i + 5 < space && s.cursor < s.visible.len() {
@@ -201,7 +201,7 @@ priv fn draw_agenda(s: Screen, mut v: tui.View<u8>, p: Palette, space: u64) {
         let inset = if width >= 100 { 61u64 } else if width >= 66 { 24u64 } else { 4u64 }
         let reader = layout_reading(post, p, width - inset, 3, false)
         draw_reading(reader, mut v, 3)
-        line(mut v, " Enter details · e edit · S schedule", p.muted, p.base, false)
+        line(mut v, if p.da { " Enter detaljer · e redigér · S planlæg" } else { " Enter details · e edit · S schedule" }, p.muted, p.base, false)
     }
 }
 

@@ -14,6 +14,10 @@ and terminal access explicit.
 | `commands.blood` | Context-sensitive command palette and dispatch to dashboard shortcuts |
 | `metadata.blood` | Conservative YAML edits using the shared repair diff, backup and undo path |
 | `taxonomy.blood` | On-demand counts, post selection, category and tag operations using one metadata repair batch |
+| `category_preview.blood` | Responsive article previews and pending per-post choices in the quick queue |
+| `category_hints.blood` | Draft completion and a local keyword index using tags, titles and up to 8 KiB of body per post |
+| `category_reports.blood` | Category health checks, date-based statistics and contextual help |
+| `category_sync.blood`, `tests/category_sync.py` | Category-only note edits, pair verification, backups and grouped undo |
 | `favorites.blood` | Private favorites file, locked updates and site ordering |
 | `overview.blood`, `audit.blood`, `references.blood` | On-demand site totals, Git state, local image references and duplicate groups |
 | `quarantine.blood`, `tests/quarantine.py` | Per-site receipts, hash checks, guarded same-filesystem moves, restore and permanent deletion |

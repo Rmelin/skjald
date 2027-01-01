@@ -13,7 +13,13 @@ pub fn use_kitty(caps: terminal.Caps) -> bool needs { std.sys.Env } {
 }
 
 pub fn request_preview(mut s: Screen, cols: u64, rows: u64, requests: std.sync.Channel<str>) {
-    prepare_reader(mut s, cols, rows)
+    if s.catalog.active && s.catalog.panel == "Quick" && rows >= 8 {
+        let page = if cols >= 72 { std.num.min(9u64, rows-4) } else { std.num.min(9u64, rows/4) }
+        s.catalog.quick.page = page
+        s.catalog.quick.bank = s.catalog.quick.bank / page * page
+    }
+    if s.manual.active { prepare_manual(mut s.manual, palette(s.theme), cols, rows) }
+    else { prepare_reader(mut s, cols, rows) }
     let path = preview_path(s, cols, rows)
     if path == s.requested { return }
     s.requested = path.clone()

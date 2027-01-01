@@ -114,11 +114,11 @@ priv fn shade(image: Thumbnail, x: u64, y: u64) -> str {
 pub fn draw_thumbnail(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows: u64) {
     let img = s.thumb
     if img.path != s.requested || img.path.is_empty() {
-        line(mut v, " Loading image…", p.muted, p.base, false)
+        line(mut v, if p.da { " Indlæser billede…" } else { " Loading image…" }, p.muted, p.base, false)
         return
     }
     if img.width == 0 {
-        line(mut v, " Preview unavailable · check magick", p.muted, p.base, false)
+        line(mut v, if p.da { " Kan ikke vise billedet · kontrollér magick" } else { " Preview unavailable · check magick" }, p.muted, p.base, false)
         return
     }
     if !img.png.is_empty() {

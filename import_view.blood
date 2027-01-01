@@ -57,18 +57,18 @@ pub fn draw_import(view: ImportView, mut v: tui.View<u8>, p: Palette, rows: u64)
     let page = rows - 5
     if !view.preview.is_empty() {
         let label = if view.link { "Keep both · save baseline" } else if view.reverse { "Replace source from Hugo" } else if view.replacing { "Replace Hugo with draft" } else { "Import draft" }
-        line(mut v, " $label · ${view.scroll + 1}/${view.preview.len()}", p.yellow, p.base, true)
+        line(mut v, " ${tr(p.da, label)} · ${view.scroll + 1}/${view.preview.len()}", p.yellow, p.base, true)
         for i in view.scroll..std.num.min(view.preview.len(), view.scroll + page) {
             line(mut v, " ${printable(view.preview[i])}", p.text, p.base, false)
         }
         return
     }
-    line(mut v, " Sync notes · ${view.notes.len()}", p.accent, p.base, true)
+    line(mut v, " ${tr(p.da, "Sync notes")} · ${view.notes.len()}", p.accent, p.base, true)
     let start = (view.cursor / page) * page
     for i in start..std.num.min(view.notes.len(), start + page) {
         let note = view.notes[i]
         let mark = if note_status(note) == "new" { "new   " } else { note_status(note) }
-        choice(mut v, "$mark  ${printable(note.name)}", i == view.cursor, p)
+        choice(mut v, "${tr(p.da, mark)}  ${printable(note.name)}", i == view.cursor, p)
     }
 }
 

@@ -1,6 +1,7 @@
 namespace skjald
 
 pub struct FixView {
+    destination: bool = false,
     active: bool = false,
     lines: Vec<str> = [],
     scroll: u64 = 0,
@@ -10,6 +11,14 @@ pub struct FixView {
 }
 
 pub fn fix_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
+    if s.fixes.destination {
+        if code == terminal.KEY_ESCAPE { return .Quit }
+        if kind == terminal.KEY_PRESS && (code == 'h' || code == 'b') {
+            s.fixes.request = if code == 'b' { "both" } else { "hugo" }
+            return .Quit
+        }
+        return .None
+    }
     if s.library.active {
         if !s.library.typing && code == terminal.KEY_ENTER && s.library.cursor < s.library.matches.len() {
             s.fixes.request = "select"
@@ -37,12 +46,18 @@ pub fn fix_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
 }
 
 pub fn draw_fixes(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64) {
+    if s.fixes.destination {
+        line(mut v, if p.da { " Gem kategorier i…" } else { " Save categories to…" }, p.accent, p.panel, true)
+        for row in s.fixes.lines { line(mut v, " $row", p.text, p.base, false) }
+        return
+    }
     let label = if s.operation == "fix-history" { "Repair history" } else if s.operation == "undo" { "Review undo" }
         else if s.operation == "schedule" { "Review schedule" }
         else if s.operation == "metadata" { "Review metadata" }
+        else if s.operation == "taxonomy" && p.da { "Gennemgå: ${tr(true, s.catalog.mode)} · ${s.catalog.changes} indlæg · ${tr(true, s.catalog.label)}" }
         else if s.operation == "taxonomy" { "Review ${s.catalog.mode} · ${counted(s.catalog.changes, "post")} · ${s.catalog.label}" }
         else if s.operation == "ignore" { "Ignore warning" } else { "Review fixes" }
-    line(mut v, " $label · ${s.fixes.scroll + 1}/${s.fixes.lines.len()}", p.accent, p.panel, true)
+    line(mut v, " ${tr(p.da, label)} · ${s.fixes.scroll + 1}/${s.fixes.lines.len()}", p.accent, p.panel, true)
     for i in s.fixes.scroll..std.num.min(s.fixes.lines.len(), s.fixes.scroll + rows - 5) {
         let row = s.fixes.lines[i]
         let color = if row.starts_with("+") { p.green } else if row.starts_with("-") { p.red }
@@ -61,6 +76,11 @@ priv fn edit_proposal(site: Site, mut item: Repair) -> str
     item.after = repair_read(path) ?? return "Cannot read edited suggestion."
     item.reason = validate_repair(item)
     ""
+}
+
+priv fn destination_line(target: str, root: str, path: str) -> str {
+    if path.starts_with("$root/") { return "$target · ${path[root.len()+1..]}" }
+    "$target · $path"
 }
 
 pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
@@ -96,10 +116,40 @@ pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
         else { plan_repairs(home, site, s.posts, target, if action == "fix-all" { "fix" } else { action.clone() }, image) }
     if !plan.error.is_empty() { return plan.error.clone() }
     if action == "taxonomy" { s.catalog.changes = plan.items.len() }
+    let copy = action == "taxonomy" && s.catalog.mode == "Copy to notes"
+    let source = if site.source == "obsidian" { "Obsidian" } else { "Markdown notes" }
+    let categories = (action == "taxonomy" || action == "metadata") && (copy ||
+        for item in plan.items { if category_changed(item) { break true } } else { false })
+    let destination = "Hugo only"
+    if categories && site.source != "hugo" {
+        let scope = if copy { "both" } else { site.category_sync.clone() }
+        if scope == "ask" {
+            s.fixes = FixView { active: true, destination: true,
+                lines: if s.da { ["b  Hugo og $source", "h  Kun Hugo", "Kun kategorier synkroniseres. Gennemgå før du gemmer."] } else { ["b  Hugo and $source", "h  Hugo only", "Only categories sync. Review before saving."] } }
+            if run_screen(mut s) != 0 || s.fixes.request.is_empty() { return "" }
+            scope = s.fixes.request.clone()
+        }
+        if scope == "both" {
+            plan = paired_categories(home, site, plan, s.catalog)
+            if !plan.error.is_empty() { return plan.error.clone() }
+            destination = if copy { "$source only · add missing categories" } else { "Hugo and $source · categories only in notes" }
+            if copy { s.catalog.changes = plan.items.len() }
+        }
+    }
     let editable = action == "fix" && plan.items.len() == 1 && plan.items[0].reason.is_empty() && image.is_empty()
     loop {
         s.fixes = FixView { active: true, confirm: !plan.token.is_empty(), editable }
-        for row in plan.rows {
+        let headings: Map<str, str> = Map.new()
+        if categories {
+            s.fixes.lines.push(if s.da { "Gem: ${tr(true, destination)}" } else { "Save: $destination" })
+            for item in plan.items {
+                let title = if item.article.is_empty() { destination_line("Hugo", site.root, item.path) }
+                    else { destination_line(source, site.notes, item.path) }
+                let _ = headings.insert("${item.action} · ${item.issue} · ${item.path}", move title)
+            }
+        }
+        for raw in plan.rows {
+            let row = headings.lookup(raw) ?? raw.clone()
             let start: u64 = 0
             let mark = if row.starts_with("+ ") { "+ " } else if row.starts_with("- ") { "- " } else { "  " }
             while row.len() - start > 40 {
@@ -119,15 +169,20 @@ pub fn fix_session(home: str, site: Site, mut s: Screen) -> str needs {
             continue
         }
         if s.fixes.request != "apply" { return "" }
-        if action == "taxonomy" {
+        if action == "taxonomy" || action == "metadata" {
             let cfg = load_config(std.path.join(home, "config.json")) ?? return "Cannot verify settings."
             let current = lookup(cfg, cfg.active) ?? return "Cannot verify site."
             if std.json.encode(current) != std.json.encode(site) { return "Site changed. Review again." }
         }
         let err = apply_repairs(home, site, plan) ?? return "Repair stopped. Check history and backups."
         if !err.is_empty() { return err }
+        if categories && destination != "Hugo only" {
+            if s.da { return "Filer gemt: ${plan.items.len()} · ${tr(true, destination)} · W og u for at fortryde" }
+            return "Saved ${counted(plan.items.len(), "file")} · $destination · W then u to undo"
+        }
         if action == "schedule" { return "Schedule saved · rebuild and deploy manually when due" }
         if action == "metadata" { return "Metadata saved · W then u to review undo" }
+        if action == "taxonomy" && s.da { return "${plan.items.len()} indlæg gemt · W og u for at gennemgå fortrydelse" }
         if action == "taxonomy" { return "Saved ${counted(plan.items.len(), "post")} · W then u to review undo" }
         return "Completed · L repair history"
     }

@@ -11,30 +11,50 @@ pub fn choice(mut v: tui.View<u8>, text: str, active: bool, p: Palette) {
 
 pub fn metric(mut v: tui.View<u8>, label: str, count: u64, color: ui.tokens.PackedColor, p: Palette) {
     v.col(.{ width: .Fill, height: .Fixed { cells: 3 }, background: p.panel, padding: .{ left: 1 } }) { mut v =>
-        line(mut v, label, p.muted, p.panel, false)
+        line(mut v, tr(p.da, label), p.muted, p.panel, false)
         line(mut v, "$count", color, p.panel, true)
     }
 }
 
-pub fn draw_help(mut v: tui.View<u8>, p: Palette, has_micro: bool, tax: Taxonomies) {
-    line(mut v, " Keyboard shortcuts", p.accent, p.base, true)
-    let categories = if tax.categories { " c categories  " } else { "" }
+pub fn draw_help(mut v: tui.View<u8>, p: Palette, s: Screen) {
+    let has_micro = s.has_micro
+    let tax = s.tax
+    let context = if s.library.active { "Media" } else if s.detail && s.cursor < s.visible.len() { "Reader" }
+        else { s.labels[s.section].clone() }
+    line(mut v, " ${tr(p.da, "Keyboard shortcuts")} · ${tr(p.da, context)}", p.accent, p.base, true)
+    if !s.library.active { line(mut v, " V            ${tr(p.da, "User guide")}", p.green, p.base, true) }
+    let tips: Vec<str> = match context {
+        "Reader" => [if p.da { "↑↓ rul   PgUp/PgDn side   g/G start/slut" } else { "↑↓ scroll   PgUp/PgDn page   g/G top/end" }, if p.da { "Tab fildetaljer   O mappe   e redigér   Esc tilbage" } else { "Tab file details   O folder   e edit   Esc back" }],
+        "Media" => [if p.da { "↑↓ vælg   / søg   Enter zoom" } else { "↑↓ choose   / search   Enter zoom" }, if p.da { "Space forhåndsvisning   I billedanalyse   Esc tilbage" } else { "Space toggle preview   I image audit   Esc back" }],
+        "Categories" => [if p.da { "Enter åbn   Tab indlæg   Space vælg" } else { "Enter open   Tab posts   Space select" }, if p.da { "q hurtig tildeling   s forslag   H tjek   T statistik" } else { "q quick   s suggestions   H health   T statistics" }],
+        "Warnings" => [if p.da { "f ret   F gennemgå alle   i ignorér   L historik   u fortryd" } else { "f fix   F review all   i ignore   L history   u undo" }],
+        "Calendar" => [if p.da { "←→ dag   ↑↓ uge   [ ] måned   t i dag" } else { "←→ day   ↑↓ week   [ ] month   t today" }, if p.da { "Tab begivenhed   S planlæg   X udløb   U annullér   R fjern udløb" } else { "Tab event   S schedule   X expiry   U cancel   R clear expiry" }],
+        "Statistics" => [if p.da { "[ ] år   Tab kommende   Enter kalender   t i dag" } else { "[ ] year   Tab upcoming   Enter calendar   t today" }],
+        "Settings" => [if p.da { "Enter skift indstilling   E redigér hjemmeside   A tilføj" } else { "Enter change setting   E edit site   A add site" }, if p.da { "I hjemmesideindstillinger: PgUp fra første side åbner kategorier og tags." } else { "In site settings: PgUp from the first page opens Taxonomies." }],
+        "Sites" => [if p.da { "Enter skift   * favorit   B overblik   E redigér aktiv hjemmeside" } else { "Enter switch   * favorite   B overview   E edit active site" }],
+        "Deployments" => [if p.da { "Enter detaljer   d prøvekør   p gennemgå udgivelse" } else { "Enter details   d dry-run   p review publish" }],
+        "Articles" | "Drafts" | "Microposts" => [if p.da { "Enter læs   a metadata   e redigér   O mappe   x papirkurv" } else { "Enter read   a metadata   e edit   O folder   x Trash" }],
+        _ => [],
+    }
+    for tip in tips { line(mut v, " $tip", p.blue, p.base, false) }
+    if s.library.active { return }
+    let categories = if tax.categories { if p.da { " c kategorier  " } else { " c categories  " } } else { "" }
     let tags = if tax.tags { " K tags  " } else { "" }
     for hint in [
-        " Ctrl+P       Commands · o recently edited / latest by date",
-        " a metadata   * favorite post/site · z favorites · B all sites · I image audit",
-        " O folder     x move selected post to Trash after review",
-        "$categories$tags E site settings",
-        " v / b        Preview / build", " d / p        Dry-run / publish", " H            Deployment history",
-        if has_micro { " n / m        New article / micropost" } else { " n            New article" }, " e            Edit selected post",
-        " i / M        Sync notes / media library", " Space        Toggle preview pane",
-        " W            Warnings · f fix · F review all · u undo",
-        " C Calendar   h/l day · j/k week · [/] month · t today · Tab event",
-        " T Statistics [/] year · Tab upcoming · Enter calendar",
-        " D drafts     S schedule/move · U cancel to draft · X expiry · R remove expiry",
-        " j k / ↑ ↓    Move", " h l / ← →    Switch panels", " Enter        Select / read · PgDn opens reader",
-        " /            Search this section", " Esc          Back / clear filter",
-        " s            Switch site · A add site · E edit active site", " r            Reload from disk", " ?            Toggle help", " q            Quit",
+        " Ctrl+L       Dansk / English", if p.da { " Ctrl+P       Kommandoer · o senest redigeret / nyeste først" } else { " Ctrl+P       Commands · o recently edited / latest by date" },
+        if p.da { " a metadata   * favorit · z favoritter · B alle hjemmesider · I billedanalyse" } else { " a metadata   * favorite post/site · z favorites · B all sites · I image audit" },
+        if p.da { " O mappe      x flyt valgt indlæg til papirkurven efter gennemgang" } else { " O folder     x move selected post to Trash after review" },
+        "$categories$tags ${tr(p.da, "E site settings")}",
+        if p.da { " v / b        Vis / byg" } else { " v / b        Preview / build" }, if p.da { " d / p        Prøvekør / udgiv" } else { " d / p        Dry-run / publish" }, if p.da { " H            Udgivelseshistorik" } else { " H            Deployment history" },
+        if has_micro { if p.da { " n / m        Ny artikel / nyt mikroindlæg" } else { " n / m        New article / micropost" } } else { if p.da { " n            Ny artikel" } else { " n            New article" } }, if p.da { " e            Redigér valgt indlæg" } else { " e            Edit selected post" },
+        if p.da { " i / M        Synkronisér noter / mediebibliotek" } else { " i / M        Sync notes / media library" }, if p.da { " Space        Vis eller skjul forhåndsvisning" } else { " Space        Toggle preview pane" },
+        if p.da { " W            Advarsler · f ret · F gennemgå alle · u fortryd" } else { " W            Warnings · f fix · F review all · u undo" },
+        if p.da { " C Kalender   h/l dag · j/k uge · [/] måned · t i dag · Tab begivenhed" } else { " C Calendar   h/l day · j/k week · [/] month · t today · Tab event" },
+        if p.da { " T Statistik  [/] år · Tab kommende · Enter kalender" } else { " T Statistics [/] year · Tab upcoming · Enter calendar" },
+        if p.da { " D kladder    S planlæg/flyt · U tilbage til kladde · X udløb · R fjern udløb" } else { " D drafts     S schedule/move · U cancel to draft · X expiry · R remove expiry" },
+        if p.da { " j k / ↑ ↓    Flyt" } else { " j k / ↑ ↓    Move" }, if p.da { " h l / ← →    Skift panel" } else { " h l / ← →    Switch panels" }, if p.da { " Enter        Vælg / læs · PgDn åbner læsevisning" } else { " Enter        Select / read · PgDn opens reader" },
+        if p.da { " /            Søg i dette afsnit" } else { " /            Search this section" }, if p.da { " Esc          Tilbage / ryd filter" } else { " Esc          Back / clear filter" },
+        if p.da { " s            Skift hjemmeside · A tilføj · E redigér aktiv" } else { " s            Switch site · A add site · E edit active site" }, if p.da { " r            Genindlæs fra disk" } else { " r            Reload from disk" }, if p.da { " ?            Vis eller skjul hjælp" } else { " ?            Toggle help" }, if p.da { " q            Afslut" } else { " q            Quit" },
     ] { line(mut v, hint, p.text, p.base, false) }
 }
 
@@ -44,15 +64,15 @@ pub fn post_label(post: Post) -> str {
 }
 
 pub fn draw_detail(s: Screen, post: Post, mut v: tui.View<u8>, p: Palette, cols: u64, rows: u64) {
-    let draft = if post.draft { "Draft · " } else { "" }
-    let info = if !post.issue.is_empty() { " · ${post.issue}" } else { "" }
+    let draft = if post.draft { if p.da { "Kladde · " } else { "Draft · " } } else { "" }
+    let info = if !post.issue.is_empty() { " · ${tr(p.da, post.issue)}" } else { "" }
     let leaf = std.path.file_name(post.path) ?? post.path.clone()
     line(mut v, " ${post_label(post)}", p.accent, p.panel, true)
     if s.post_info {
         let kind = if post.micro { "Micropost" } else { "Article" }
-        line(mut v, " $kind · $draft${printable(post.date)}$info", p.blue, p.base, true)
-        if !post.publish.is_empty() { line(mut v, " Publish: ${printable(post.publish)}", p.blue, p.base, false) }
-        if !post.expires.is_empty() { line(mut v, " Expires: ${printable(post.expires)}", p.red, p.base, false) }
+        line(mut v, " ${tr(p.da, kind)} · $draft${printable(post.date)}$info", p.blue, p.base, true)
+        if !post.publish.is_empty() { line(mut v, if p.da { " Udgiv: ${printable(post.publish)}" } else { " Publish: ${printable(post.publish)}" }, p.blue, p.base, false) }
+        if !post.expires.is_empty() { line(mut v, if p.da { " Udløber: ${printable(post.expires)}" } else { " Expires: ${printable(post.expires)}" }, p.red, p.base, false) }
         v.text(printable(post.path), .{ width: .Fill, wrap: true, foreground: p.muted })
         return
     }
@@ -73,6 +93,9 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
     if s.commands.active { draw_commands(s.commands, mut v, p, rows)
         return
     }
+    if s.help { draw_help(mut v, p, s)
+        return
+    }
     if s.library.active {
         draw_media(s.library, mut v, p, rows)
         return
@@ -81,11 +104,11 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
         return
     }
     if !s.review.is_empty() {
-        line(mut v, " Review ${s.review} · ${printable(s.name)}", p.accent, p.base, true)
+        line(mut v, if p.da { " Gennemgå ${tr(true, s.review)} · ${printable(s.name)}" } else { " Review ${s.review} · ${printable(s.name)}" }, p.accent, p.base, true)
         v.text(printable(s.destination), .{ foreground: p.blue, width: .Fill, wrap: true })
-        v.text("Build and check the destination. An rsync preview connects over SSH.", .{ foreground: p.text, width: .Fill, wrap: true })
+        v.text(if p.da { "Byg og kontrollér målet. En rsync-prøvekørsel forbinder via SSH." } else { "Build and check the destination. An rsync preview connects over SSH." }, .{ foreground: p.text, width: .Fill, wrap: true })
         if s.review == "publish" {
-            v.text("Git writes and deployment require separate typed approval after the preview.", .{ foreground: p.yellow, width: .Fill, wrap: true })
+            v.text(if p.da { "Ændringer i Git og udgivelse kræver hver sin skriftlige godkendelse efter gennemgangen." } else { "Git writes and deployment require separate typed approval after the preview." }, .{ foreground: p.yellow, width: .Fill, wrap: true })
         }
         return
     }
@@ -97,21 +120,18 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
         draw_form(s.form, mut v, p, rows)
         return
     }
-    if s.help { draw_help(mut v, p, s.has_micro, s.tax)
-        return
-    }
     if !s.cal.mode.is_empty() {
         let post = s.posts[s.visible[s.cursor]]
-        line(mut v, " Schedule · ${s.cal.mode} · ${s.cal.zone}", p.accent, p.panel, true)
+        line(mut v, if p.da { " Planlægning · ${tr(true, s.cal.mode)} · ${s.cal.zone}" } else { " Schedule · ${s.cal.mode} · ${s.cal.zone}" }, p.accent, p.panel, true)
         line(mut v, " ${post_label(post)}", p.text, p.base, true)
-        line(mut v, " Publish: ${printable(post.publish)}  Expiry: ${printable(post.expires)}", p.muted, p.base, false)
+        line(mut v, if p.da { " Udgiv: ${printable(post.publish)}  Udløb: ${printable(post.expires)}" } else { " Publish: ${printable(post.publish)}  Expiry: ${printable(post.expires)}" }, p.muted, p.base, false)
         if s.cal.mode == "set" || s.cal.mode == "expire" {
             line(mut v, " ${s.cal.input}▏", p.yellow, p.base, true)
-            line(mut v, " YYYY-MM-DD HH:MM or RFC 3339", p.muted, p.base, false)
+            line(mut v, if p.da { " ÅÅÅÅ-MM-DD TT:MM eller RFC 3339" } else { " YYYY-MM-DD HH:MM or RFC 3339" }, p.muted, p.base, false)
         }
-        if s.cal.mode == "set" { line(mut v, " Sets draft: false. Requires a future time.", p.yellow, p.base, true) }
-        if s.cal.mode == "cancel" { line(mut v, " Remove publishDate and return to draft.", p.yellow, p.base, true) }
-        if s.cal.mode == "clear" { line(mut v, " Remove expiryDate. May restore an expired post.", p.yellow, p.base, true) }
+        if s.cal.mode == "set" { line(mut v, if p.da { " Sætter draft: false. Vælg et fremtidigt tidspunkt." } else { " Sets draft: false. Requires a future time." }, p.yellow, p.base, true) }
+        if s.cal.mode == "cancel" { line(mut v, if p.da { " Fjern publishDate og gør indlægget til en kladde." } else { " Remove publishDate and return to draft." }, p.yellow, p.base, true) }
+        if s.cal.mode == "clear" { line(mut v, if p.da { " Fjern expiryDate. Kan gøre et udløbet indlæg synligt igen." } else { " Remove expiryDate. May restore an expired post." }, p.yellow, p.base, true) }
         return
     }
     if s.detail && s.cursor < s.visible.len() {
@@ -124,14 +144,14 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
     if s.section == 10 { draw_stats(s, mut v, p, rows)
         return
     }
-    if s.section == 9 { line(mut v, " Enter to open Media", p.accent, p.base, true)
+    if s.section == 9 { line(mut v, if p.da { " Enter åbner Medier" } else { " Enter to open Media" }, p.accent, p.base, true)
         return
     }
     if s.section == 11 {
         let c = catalog_for(s.posts, false)
-        line(mut v, " Categories · ${c.names.len()}   Enter to open", p.accent, p.base, true)
+        line(mut v, if p.da { " Kategorier · ${c.names.len()}   Enter åbner" } else { " Categories · ${c.names.len()}   Enter to open" }, p.accent, p.base, true)
         for i in 0..std.num.min(rows-5, c.names.len()+3) {
-            line(mut v, " ${group_title(c, i, s.posts.len())}", p.text, p.base, false)
+            line(mut v, " ${group_title(c, i, s.posts.len(), p.da)}", p.text, p.base, false)
         }
         return
     }
@@ -140,22 +160,23 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
     let title = if s.only_stars { "Favorites" } else { s.labels[s.section].clone() }
     if s.typing || !s.query.is_empty() {
         let caret = if s.typing { "▏" } else { "" }
-        let suffix = if count == 1 { "match" } else { "matches" }
+        let suffix = if p.da { "fund" } else if count == 1 { "match" } else { "matches" }
         line(mut v, " / ${s.query}$caret  ·  $count $suffix", p.yellow, p.panel, true)
     } else {
-        line(mut v, " $title  ·  $count", p.accent, p.base, true)
+        line(mut v, " ${tr(p.da, title)}  ·  $count", p.accent, p.base, true)
     }
     if s.section == 6 {
-        choice(mut v, "Theme     ${s.theme}", s.focus && s.cursor == 0, p)
+        choice(mut v, if p.da { "Tema      ${s.theme}" } else { "Theme     ${s.theme}" }, s.focus && s.cursor == 0, p)
         let status = if s.icons { "on" } else { "off" }
-        choice(mut v, "Icons     $status", s.focus && s.cursor == 1, p)
-        choice(mut v, "Edit active site · E", s.focus && s.cursor == 2, p)
-        choice(mut v, "Add site · A", s.focus && s.cursor == 3, p)
-        line(mut v, " Enter to open · appearance saved on exit", p.muted, p.base, false)
+        choice(mut v, if p.da { "Ikoner    ${tr(true, status)}" } else { "Icons     $status" }, s.focus && s.cursor == 1, p)
+        choice(mut v, if p.da { "Sprog     Dansk · Ctrl+L English" } else { "Language  English · Ctrl+L Dansk" }, s.focus && s.cursor == 2, p)
+        choice(mut v, if p.da { "Redigér aktiv hjemmeside · E" } else { "Edit active site · E" }, s.focus && s.cursor == 3, p)
+        choice(mut v, if p.da { "Tilføj hjemmeside · A" } else { "Add site · A" }, s.focus && s.cursor == 4, p)
+        line(mut v, if p.da { " Enter vælger · gemmes ved afslutning" } else { " Enter to open · appearance saved on exit" }, p.muted, p.base, false)
         return
     }
     if s.section == 7 {
-        if count == 0 { line(mut v, " No builds or deployments yet", p.muted, p.base, false)
+        if count == 0 { line(mut v, if p.da { " Ingen byg eller udgivelser endnu" } else { " No builds or deployments yet" }, p.muted, p.base, false)
             return
         }
         if s.detail {
@@ -186,8 +207,8 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
             }
             page -= 3
         } else {
-            let extra = if s.has_micro { " · ${t.micro} micro" } else { "" }
-            line(mut v, " ${t.articles} posts$extra · ${t.drafts} drafts · ${t.issues} !", p.blue, p.panel, true)
+            let extra = if s.has_micro { if p.da { " · ${t.micro} mikro" } else { " · ${t.micro} micro" } } else { "" }
+            line(mut v, if p.da { " ${t.articles} indlæg$extra · ${t.drafts} kladder · ${t.issues} !" } else { " ${t.articles} posts$extra · ${t.drafts} drafts · ${t.issues} !" }, p.blue, p.panel, true)
             page -= 1
         }
         if rows >= 16 {
@@ -199,30 +220,30 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
                 }
             }
             if !last.is_empty() {
-                line(mut v, " Last deploy: ${printable(last)}", p.muted, p.base, false)
+                line(mut v, if p.da { " Sidst udgivet: ${printable(last)}" } else { " Last deploy: ${printable(last)}" }, p.muted, p.base, false)
                 page -= 1
             }
         }
         if rows >= 18 && !s.cal.upcoming.is_empty() {
             for event in s.cal.upcoming {
-                line(mut v, " $event", p.blue, p.base, true)
+                line(mut v, " ${event_label(p.da, event)}", p.blue, p.base, true)
                 page -= 1
                 if rows < 21 { break }
             }
         }
         let order = if s.recent { "Recently edited" } else { "Latest by date" }
         let toggle = if s.recent { "o by date" } else { "o recently edited" }
-        line(mut v, " $order  ·  $toggle", p.muted, p.base, true)
+        line(mut v, if p.da { " ${tr(true, order)}  ·  ${tr(true, toggle)}" } else { " $order  ·  $toggle" }, p.muted, p.base, true)
         page -= 1
     }
-    if count == 0 { line(mut v, if s.section == 4 { " No matching warnings" } else { " No matching posts" }, p.muted, p.base, false)
+    if count == 0 { line(mut v, if s.section == 4 { if p.da { " Ingen advarsler fundet" } else { " No matching warnings" } } else { if p.da { " Ingen indlæg fundet" } else { " No matching posts" } }, p.muted, p.base, false)
         return
     }
     let start = (s.cursor / page) * page
     for i in start..std.num.min(count, start + page) {
         let selected = (s.focus || (s.previews && s.section <= 4 && cols >= 60 && rows >= 13)) && s.cursor == i
         if s.section == 5 {
-            let mark = if s.sites[i] == s.name { " · active" } else { "" }
+            let mark = if s.sites[i] == s.name { if p.da { " · aktiv" } else { " · active" } } else { "" }
             let star = if s.stars.contains("site:${s.sites[i]}") { "★ " } else { "" }
             choice(mut v, "$star${printable(s.sites[i])}$mark", selected, p)
         } else {
@@ -231,7 +252,7 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
             if s.section == 4 {
                 let level = severity(post.issue)
                 let color = if level == "Info" { p.blue } else if level == "Warning" { p.yellow } else { p.red }
-                let text = "${post.issue} · $label"
+                let text = "${tr(p.da, post.issue)} · $label"
                 if selected { choice(mut v, text, true, p) }
                 else { line(mut v, "   $text", color, p.base, false) }
                 continue
@@ -248,7 +269,7 @@ pub fn draw_content(s: Screen, mut v: tui.View<u8>, p: Palette, cols: u64, rows:
 }
 
 pub fn preview_width(s: Screen, cols: u64, rows: u64) -> u64 {
-    if s.catalog.active { return 0 }
+    if s.catalog.active || s.help { return 0 }
     if !s.trash.token.is_empty() || s.setup.active || s.commands.active || s.meta.active || s.overview.active || s.typing { return 0 }
     if cols < 32 || rows < 8 { return 0 }
     if s.fixes.active && !s.library.active { return 0 }
@@ -261,6 +282,12 @@ pub fn preview_width(s: Screen, cols: u64, rows: u64) -> u64 {
 }
 
 pub fn preview_path(s: Screen, cols: u64, rows: u64) -> str {
+    if s.manual.active { return "" }
+    if s.catalog.active {
+        if cols < 32 || rows < 19 || s.catalog.help || !s.catalog.mode.is_empty() || catalog_width(s.catalog, cols) == 0 { return "" }
+        let index = catalog_post(s.catalog) ?? return ""
+        return s.posts[index].cover.clone()
+    }
     if s.overview.active && cols >= 32 && rows >= 8 { return audit_preview(s.overview) }
     if preview_width(s, cols, rows) == 0 { return "" }
     if s.library.active {
@@ -277,7 +304,7 @@ priv fn preview_pane(s: Screen, mut v: tui.View<u8>, p: Palette, width: u64, row
     let cols = std.num.min(width - 4, 160u64)
     if s.library.active {
         let lib = s.library
-        if lib.cursor >= lib.matches.len() { line(mut v, " No image selected", p.muted, p.base, false)
+        if lib.cursor >= lib.matches.len() { line(mut v, if p.da { " Intet billede valgt" } else { " No image selected" }, p.muted, p.base, false)
             return
         }
         let photo = lib.photos[lib.matches[lib.cursor]]
@@ -288,24 +315,24 @@ priv fn preview_pane(s: Screen, mut v: tui.View<u8>, p: Palette, width: u64, row
         draw_thumbnail(s, mut v, p, cols, std.num.min(rows - 6, 64u64))
         return
     }
-    if s.cursor >= s.visible.len() { line(mut v, " No post selected", p.muted, p.base, false)
+    if s.cursor >= s.visible.len() { line(mut v, if p.da { " Intet indlæg valgt" } else { " No post selected" }, p.muted, p.base, false)
         return
     }
     let post = s.posts[s.visible[s.cursor]]
     if s.section == 4 {
         let level = severity(post.issue)
         let color = if level == "Info" { p.blue } else if level == "Warning" { p.yellow } else { p.red }
-        line(mut v, " $level · ${post.issue}", color, p.panel, true)
+        line(mut v, " ${tr(p.da, level)} · ${tr(p.da, post.issue)}", color, p.panel, true)
         v.text(post_label(post), .{ width: .Fill, wrap: true, foreground: p.text, bold: true })
         v.text(printable(post.path), .{ width: .Fill, wrap: true, foreground: p.muted })
-        line(mut v, " Suggested fix", p.accent, p.base, true)
-        v.text(printable(suggestion(post)), .{ width: .Fill, wrap: true, foreground: p.text })
+        line(mut v, if p.da { " Foreslået rettelse" } else { " Suggested fix" }, p.accent, p.base, true)
+        v.text(printable(suggestion(post, p.da)), .{ width: .Fill, wrap: true, foreground: p.text })
         return
     }
     let kind = if post.micro { "Micropost" } else { "Article" }
-    let flag = if post.draft { "  ·  Draft" } else { "" }
+    let flag = if post.draft { if p.da { "  ·  Kladde" } else { "  ·  Draft" } } else { "" }
     let day = printable(post.date).split("T").get_cloned(0) ?? ""
-    line(mut v, " $kind$flag  $day", p.blue, p.panel, true)
+    line(mut v, " ${tr(p.da, kind)}$flag  $day", p.blue, p.panel, true)
     v.text(post_label(post), .{ width: .Fill, wrap: true, foreground: p.text, bold: true })
     if !post.issue.is_empty() { line(mut v, post.issue, p.red, p.base, true) }
     if !post.cover.is_empty() && rows >= 19 {
@@ -321,8 +348,15 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
     let cols = v.width().to_u64()
     let rows = v.height().to_u64()
     let p = palette(s.theme)
+    p.da = s.da
     if cols < 32 || rows < 8 {
-        line(mut v, "skjald · resize to 32×8 · q quit", p.yellow, p.base, true)
+        line(mut v, if p.da { "skjald · mindst 32×8 · q afslut" } else { "skjald · resize to 32×8 · q quit" }, p.yellow, p.base, true)
+        return
+    }
+    if s.manual.active {
+        v.col(.{ width: .Fill, height: .Fill, background: p.base }) { mut v =>
+            draw_manual(s.manual, mut v, p, cols, rows)
+        }
         return
     }
     if s.catalog.active {
@@ -352,7 +386,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
     }
     let pane = preview_width(s, cols, rows)
     let wide = !s.meta.active && !(s.detail && s.cursor < s.visible.len()) && cols >= 66 && rows >= 13 && (pane == 0 || (cols >= 100 && pane < cols))
-    let git = if cols >= 55 { "   ${printable(s.branch)} · ${s.git}" } else { "" }
+    let git = if cols >= 55 { "   ${printable(s.branch)} · ${tr(p.da, s.git)}" } else { "" }
     v.col(.{ width: .Fill, height: .Fill, background: p.base }) { mut v =>
         v.row(.{ width: .Fill, height: .Fixed { cells: 1 }, background: p.panel }) { mut v =>
             v.text("  skjald  ", .{ foreground: p.base, background: p.accent, bold: true })
@@ -364,7 +398,7 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
                     let glyphs = ["", "", "", "", "", "", "", "", "", "", "", ""]
                     for i in menu_sections(s) {
                         let icon = if s.icons { "${glyphs[i]} " } else { "" }
-                        choice(mut v, "$icon${s.labels[i]}", i == s.section, p)
+                        choice(mut v, "$icon${tr(p.da, s.labels[i])}", i == s.section, p)
                     }
                     v.spacer(.Fill, .Fill)
                     line(mut v, "  v$VERSION", p.muted, p.base, false)
@@ -381,51 +415,54 @@ pub fn draw(s: Screen, mut v: tui.View<u8>) {
                 }
             }
         }
-        let hints = if s.meta.active { " Tab next   Enter review   Esc cancel" }
-            else if s.commands.active { " ↑↓ select   Enter run   Esc back" }
-            else if !s.review.is_empty() { " Enter check plan   Esc cancel" }
+        let hints = if s.meta.active { if p.da { " Tab næste   Enter gennemgå   Esc annullér" } else { " Tab next   Enter review   Esc cancel" } }
+            else if s.commands.active { if p.da { " ↑↓ vælg   Enter udfør   Esc tilbage" } else { " ↑↓ select   Enter run   Esc back" } }
+            else if !s.review.is_empty() { if p.da { " Enter tjek plan   Esc annullér" } else { " Enter check plan   Esc cancel" } }
             else if !s.importer.message.is_empty() { printable(s.importer.message) }
-            else if s.library.typing { " Enter finish search   Esc stop" }
-            else if s.fixes.active && s.library.active { " Enter choose replacement   / search   Esc cancel" }
-            else if s.fixes.active && s.fixes.editable && s.fixes.confirm { " y apply   e edit suggestion   j/k scroll   Esc cancel" }
-            else if s.fixes.active && s.fixes.confirm { " y confirm   j/k scroll   Esc cancel" }
-            else if s.fixes.active && s.fixes.editable { " e edit suggestion   j/k scroll   Esc cancel" }
-            else if s.fixes.active { " j/k scroll   Esc back" }
-            else if s.library.active && !s.has_micro { " I audit  Enter zoom  Space preview  j/k move  / search  n article  Esc back" }
-            else if s.library.active { " I audit  Enter zoom  Space preview  j/k move  / search  n article  m micro  Esc back" }
-            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked && s.importer.replacing { " Read only   r reverse   l keep both   Esc back   j/k scroll" }
-            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked { " Read only   Esc back   j/k scroll   g/G top/end" }
-            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.link { " Y keep both   l return   Esc back   j/k scroll" }
-            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.replacing { " Y replace   r reverse   l keep both   Esc back   j/k scroll" }
-            else if s.importer.active && !s.importer.preview.is_empty() { " y import draft   Esc back   j/k scroll" }
-            else if s.importer.active { " Enter preview   Esc back   j/k move" }
-            else if !s.notice.is_empty() { printable(s.notice) }
-            else if s.form.review { " Enter save   e save & edit   j/k scroll   Esc back" }
-            else if s.form.active { " Tab next   Enter review   Esc cancel" }
+            else if s.help { if p.da { " ? / Esc luk hjælp" } else { " ? / Esc close help" } }
+            else if s.library.typing { if p.da { " Enter afslut søgning   Esc stop" } else { " Enter finish search   Esc stop" } }
+            else if s.fixes.active && s.library.active { if p.da { " Enter vælg erstatning   / søg   Esc annullér" } else { " Enter choose replacement   / search   Esc cancel" } }
+            else if s.fixes.active && s.fixes.editable && s.fixes.confirm { if p.da { " y anvend   e redigér forslag   j/k rul   Esc annullér" } else { " y apply   e edit suggestion   j/k scroll   Esc cancel" } }
+            else if s.fixes.active && s.fixes.destination { if p.da { " b begge   h kun Hugo   Esc annullér" } else { " b both   h Hugo only   Esc cancel" } }
+            else if s.fixes.active && s.fixes.confirm { if p.da { " y bekræft og gem   j/k rul   Esc annullér" } else { " y confirm and save   j/k scroll   Esc cancel" } }
+            else if s.fixes.active && s.fixes.editable { if p.da { " e redigér forslag   j/k rul   Esc annullér" } else { " e edit suggestion   j/k scroll   Esc cancel" } }
+            else if s.fixes.active { if p.da { " j/k rul   Esc tilbage" } else { " j/k scroll   Esc back" } }
+            else if s.library.active && !s.has_micro { if p.da { " I analyse  Enter zoom  Space vis  j/k flyt  / søg  n artikel  Esc tilbage" } else { " I audit  Enter zoom  Space preview  j/k move  / search  n article  Esc back" } }
+            else if s.library.active { if p.da { " I analyse  Enter zoom  Space vis  j/k flyt  / søg  n artikel  m mikro  Esc tilbage" } else { " I audit  Enter zoom  Space preview  j/k move  / search  n article  m micro  Esc back" } }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked && s.importer.replacing { if p.da { " Skrivebeskyttet   r vend om   l behold begge   Esc tilbage   j/k rul" } else { " Read only   r reverse   l keep both   Esc back   j/k scroll" } }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.blocked { if p.da { " Skrivebeskyttet   Esc tilbage   j/k rul   g/G start/slut" } else { " Read only   Esc back   j/k scroll   g/G top/end" } }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.link { if p.da { " Y behold begge   l retur   Esc tilbage   j/k rul" } else { " Y keep both   l return   Esc back   j/k scroll" } }
+            else if s.importer.active && !s.importer.preview.is_empty() && s.importer.replacing { if p.da { " Y erstat   r vend om   l behold begge   Esc tilbage   j/k rul" } else { " Y replace   r reverse   l keep both   Esc back   j/k scroll" } }
+            else if s.importer.active && !s.importer.preview.is_empty() { if p.da { " y importér kladde   Esc tilbage   j/k rul" } else { " y import draft   Esc back   j/k scroll" } }
+            else if s.importer.active { if p.da { " Enter vis   Esc tilbage   j/k flyt" } else { " Enter preview   Esc back   j/k move" } }
+            else if !s.notice.is_empty() { printable(tr(p.da, s.notice)) }
+            else if s.form.review { if p.da { " Enter gem   e gem og redigér   j/k rul   Esc tilbage" } else { " Enter save   e save & edit   j/k scroll   Esc back" } }
+            else if s.form.active && s.form.field == 2 { if p.da { " → næste   Enter gennemgå   Esc annullér" } else { " → next   Enter review   Esc cancel" } }
+            else if s.form.active { if p.da { " Tab næste   Enter gennemgå   Esc annullér" } else { " Tab next   Enter review   Esc cancel" } }
             else if s.typing {
                 let tags = if s.tax.tags { " tag: " } else { "" }
                 let categories = if s.tax.categories { " category: " } else { "" }
-                "$tags$categories author:  date:  status:   Enter apply   Esc clear"
+                "$tags$categories author:  date:  status:   ${tr(p.da, "Enter apply   Esc clear")}"
             }
-            else if s.help { " ? / Esc close help   q quit" }
-            else if !s.cal.mode.is_empty() { " Enter review  Tab clear field  Esc cancel" }
-            else if s.detail && s.cursor < s.visible.len() && s.post_info { " Tab read   O folder   x trash   e edit   Esc back" }
-            else if s.detail && s.cursor < s.visible.len() { " ↑↓ scroll   PgUp/PgDn page   g/G top/end   Tab info   O folder   x trash   e edit   Esc back" }
-            else if s.section == 10 && s.focus { " [/] year  j/k move  Tab upcoming  Enter calendar  t today  r refresh" }
-            else if s.section == 11 { " Enter open categories   ↑↓ section   Esc dashboard" }
-            else if s.section == 8 && s.focus { " h/j/k/l move  [/] month  t today  Tab event  D drafts  S schedule  X expiry  U cancel  ?" }
-            else if s.section == 3 && s.focus { " O folder   x trash   S schedule   X expiry   U cancel   R clear expiry   C calendar" }
-            else if s.section == 4 { " f fix  F all  e edit  i ignore  u undo  L history  W focus" }
-            else if s.section == 5 { " B all sites   * favorite   A add   E edit active   Enter open" }
-            else if s.section == 6 { " A add site   E edit active site   Enter select   Esc back" }
-            else if s.section <= 2 && s.focus { " Enter read   e edit   a metadata   O folder   x trash   * favorite   / find   Ctrl+P" }
-            else if s.section == 0 && cols >= 66 && s.tax.categories { " Ctrl+P commands   / find   n new   c categories   C calendar   ?" }
-            else if s.section == 0 && cols >= 66 { " Ctrl+P commands   / find   n new   C calendar   T stats   ? help" }
-            else if !wide && !s.focus { " j/k section   l open   ? help   q quit" }
-            else if cols < 66 { " h back  / find  ? help  q quit" }
-            else if s.section == 7 { " v preview  b build  d dry-run  p publish  Enter details  ? help" }
-            else if !s.has_micro { " C calendar  T stats  W warnings  Space preview  n new  e edit  i sync  M media  / find  ?" }
-            else { " C calendar  T stats  W warnings  Space preview  n new  m micro  e edit  i sync  M media  / find  ?" }
+            else if !s.cal.mode.is_empty() { if p.da { " Enter gennemgå  Tab ryd felt  Esc annullér" } else { " Enter review  Tab clear field  Esc cancel" } }
+            else if s.detail && s.cursor < s.visible.len() && s.post_info { if p.da { " Tab læs   O mappe   x papirkurv   e redigér   Esc tilbage" } else { " Tab read   O folder   x trash   e edit   Esc back" } }
+            else if s.detail && s.cursor < s.visible.len() { if p.da { " ↑↓ rul   PgUp/PgDn side   g/G start/slut   Tab info   O mappe   x papirkurv   e redigér   Esc tilbage" } else { " ↑↓ scroll   PgUp/PgDn page   g/G top/end   Tab info   O folder   x trash   e edit   Esc back" } }
+            else if s.section == 10 && s.focus { if p.da { " [/] år  j/k flyt  Tab kommende  Enter kalender  t i dag  r opdatér" } else { " [/] year  j/k move  Tab upcoming  Enter calendar  t today  r refresh" } }
+            else if s.section == 11 { if p.da { " Enter åbn kategorier   ↑↓ afsnit   Esc overblik" } else { " Enter open categories   ↑↓ section   Esc dashboard" } }
+            else if s.section == 8 && s.focus { if p.da { " h/j/k/l flyt  [/] måned  t i dag  Tab begivenhed  D kladder  S planlæg  X udløb  U annullér  ?" } else { " h/j/k/l move  [/] month  t today  Tab event  D drafts  S schedule  X expiry  U cancel  ?" } }
+            else if s.section == 3 && s.focus { if p.da { " O mappe   x papirkurv   S planlæg   X udløb   U annullér   R fjern udløb   C kalender" } else { " O folder   x trash   S schedule   X expiry   U cancel   R clear expiry   C calendar" } }
+            else if s.section == 4 { if p.da { " f ret  F alle  e redigér  i ignorér  u fortryd  L historik  W fokus" } else { " f fix  F all  e edit  i ignore  u undo  L history  W focus" } }
+            else if s.section == 5 { if p.da { " B alle   * favorit   A tilføj   E redigér aktiv   Enter åbn" } else { " B all sites   * favorite   A add   E edit active   Enter open" } }
+            else if s.section == 6 { if p.da { " A tilføj hjemmeside   E redigér aktiv   Enter vælg   Esc tilbage" } else { " A add site   E edit active site   Enter select   Esc back" } }
+            else if s.section <= 2 && s.focus { if p.da { " Enter læs   e redigér   a metadata   O mappe   x papirkurv   * favorit   / søg   Ctrl+P" } else { " Enter read   e edit   a metadata   O folder   x trash   * favorite   / find   Ctrl+P" } }
+            else if s.section == 0 && cols >= 86 && s.tax.categories { if p.da { " Ctrl+P kommandoer   / søg   n ny   c kategorier   C kalender   V vejledning   ?" } else { " Ctrl+P commands   / find   n new   c categories   C calendar   V guide   ?" } }
+            else if s.section == 0 && cols >= 66 && s.tax.categories { if p.da { " Ctrl+P kommandoer   / søg   n ny   c kategorier   C kalender   ?" } else { " Ctrl+P commands   / find   n new   c categories   C calendar   ?" } }
+            else if s.section == 0 && cols >= 66 { if p.da { " Ctrl+P kommandoer   / søg   n ny   C kalender   T statistik   ?" } else { " Ctrl+P commands   / find   n new   C calendar   T stats   ? help" } }
+            else if !wide && !s.focus { if p.da { " j/k afsnit   l åbn   ? hjælp   q afslut" } else { " j/k section   l open   ? help   q quit" } }
+            else if cols < 66 { if p.da { " h retur  / søg  ? hjælp  q slut" } else { " h back  / find  ? help  q quit" } }
+            else if s.section == 7 { if p.da { " v vis  b byg  d prøvekør  p udgiv  Enter detaljer  ? hjælp" } else { " v preview  b build  d dry-run  p publish  Enter details  ? help" } }
+            else if !s.has_micro { if p.da { " C kalender  T statistik  W advarsler  Space vis  n ny  e redigér  i synk  M medier  / søg  ?" } else { " C calendar  T stats  W warnings  Space preview  n new  e edit  i sync  M media  / find  ?" } }
+            else { if p.da { " C kalender  T statistik  W advarsler  Space vis  n ny  m mikro  e redigér  i synk  M medier  / søg  ?" } else { " C calendar  T stats  W warnings  Space preview  n new  m micro  e edit  i sync  M media  / find  ?" } }
         line(mut v, hints, p.muted, p.panel, false)
     }
 }

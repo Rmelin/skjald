@@ -10,7 +10,7 @@ pub fn note_reference(token: str, mut refs: Set<str>) {
     if !image_type(leaf).is_empty() { let _ = refs.insert(fold(leaf)) }
 }
 
-priv fn image_references(post: Post, mut refs: References, mut missing: Vec<str>) {
+priv fn image_references(post: Post, mut refs: References, mut missing: Vec<str>, da: bool) {
     let no_alt = false
     let fence = ""
     let first = true
@@ -35,7 +35,7 @@ priv fn image_references(post: Post, mut refs: References, mut missing: Vec<str>
         }
         reference_text(line, mut refs)
     }
-    if no_alt { missing.push("Empty alt · ${post_label(post)}") }
+    if no_alt { missing.push(if da { "Tom alt-tekst · ${post_label(post)}" } else { "Empty alt · ${post_label(post)}" }) }
 }
 
 priv fn audit_path(root: str, path: str) -> str {
@@ -66,16 +66,16 @@ priv fn vault_photo(photo: Photo) -> bool {
     photo.origin == "notes" || photo.origin == "assets"
 }
 
-pub fn audit_images(site: Site, posts: Vec<Post>) -> Overview needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn audit_images(site: Site, posts: Vec<Post>, da: bool = false) -> Overview needs { std.sys.Fs } fails { std.sys.IoError } {
     let photos = media_library(site)?
     let root = std.sys.Fs.resolve(site.root)?
-    let view = Overview { active: true, title: "Image audit · ${printable(site.name)}" }
+    let view = Overview { active: true, title: "${tr(da, "Image audit")} · ${printable(site.name)}" }
     let refs = site_references(site, photos)
     let missing: Vec<str> = []
     let incomplete = refs.incomplete
     for post in posts {
         if post.search_text.is_empty() { incomplete = true }
-        image_references(post, mut refs, mut missing)
+        image_references(post, mut refs, mut missing, da)
     }
     let sizes: Set<u64> = Set.new()
     let repeated: Set<u64> = Set.new()
@@ -87,7 +87,7 @@ pub fn audit_images(site: Site, posts: Vec<Post>) -> Overview needs { std.sys.Fs
     let hashes: Vec<str> = []
     let counts = [0u64, 0, 0]
     let amounts = [0u64, 0, 0]
-    let labels = ["Hugo", if site.source == "obsidian" { "Obsidian" } else { "Notes" }, "Shared"]
+    let labels = ["Hugo", if site.source == "obsidian" { "Obsidian" } else { tr(da, "Notes") }, if da { "Delte" } else { "Shared" }]
     let copies: u64 = 0
     let skipped: u64 = 0
     for i in 0..photos.len() {
@@ -137,11 +137,13 @@ pub fn audit_images(site: Site, posts: Vec<Post>) -> Overview needs { std.sys.Fs
         }
         let file = AuditFile { path: photo.path.clone(), hash: hashes[i].clone(), origin: photo.origin.clone(), size: photo.size }
         view.files.push(move file)
-        view.lines.push("No reference · ${audit_path(root, photo.path)} · ${space_label(photo.size)}")
+        let label = if da { "Ingen reference" } else { "No reference" }
+        view.lines.push("$label · ${audit_path(root, photo.path)} · ${space_label(photo.size)}")
         potential += photo.size
     }
     view.candidates = view.files.len()
-    view.space = "Potential: ${space_label(potential)} · ${counted(view.candidates, "candidate")} · ${protected.len()} shared protected"
+    view.space = if da { "Mulig besparelse: ${space_label(potential)} · kandidater: ${view.candidates} · beskyttede delte filer: ${protected.len()}" }
+        else { "Potential: ${space_label(potential)} · ${counted(view.candidates, "candidate")} · ${protected.len()} shared protected" }
     for group in 0..3u64 {
         view.breakdown.push("${labels[group]}: ${counts[group]} · ${space_label(amounts[group])}")
         for pair in 0..copies {
@@ -151,15 +153,16 @@ pub fn audit_images(site: Site, posts: Vec<Post>) -> Overview needs { std.sys.Fs
                 let i = pairs[j+n]
                 let photo = photos[i]
                 view.files.push(AuditFile { path: photo.path.clone(), size: photo.size, origin: photo.origin.clone(), hash: hashes[i].clone() })
-                let mark = if protected.contains(photo.path) { " · protected" } else { "" }
+                let mark = if protected.contains(photo.path) { if da { " · beskyttet" } else { " · protected" } } else { "" }
                 view.lines.push("${labels[group]} #${pair+1}$mark · ${audit_path(root, photo.path)} · ${space_label(photo.size)}")
             }
         }
     }
-    if incomplete { view.lines.push("Reference check skipped: unreadable source.") }
-    if skipped > 0 { view.lines.push("$skipped files skipped: linked, unreadable or over 64 MiB.") }
+    if incomplete { view.lines.push(if da { "Referencer ikke kontrolleret: ulæselig kilde." } else { "Reference check skipped: unreadable source." }) }
+    if skipped > 0 { view.lines.push(if da { "$skipped filer sprunget over: links, ulæselige eller over 64 MiB." } else { "$skipped files skipped: linked, unreadable or over 64 MiB." }) }
     for row in missing { view.lines.push(row.clone()) }
-    if view.lines.is_empty() { view.lines.push("No findings in scanned files.") }
-    view.summary = "${counted(photos.len(), "image")} · ${counted(copies, "duplicate")} · ${view.candidates+protected.len()} unreferenced · ${counted(missing.len(), "post")} with empty alt"
+    if view.lines.is_empty() { view.lines.push(if da { "Ingen fund i de gennemgåede filer." } else { "No findings in scanned files." }) }
+    view.summary = if da { "Billeder: ${photos.len()} · dubletter: $copies · uden reference: ${view.candidates+protected.len()} · indlæg uden alt-tekst: ${missing.len()}" }
+        else { "${counted(photos.len(), "image")} · ${counted(copies, "duplicate")} · ${view.candidates+protected.len()} unreferenced · ${counted(missing.len(), "post")} with empty alt" }
     view
 }

@@ -51,8 +51,8 @@ priv fn original_allowed(site: Site, file: AuditFile) -> bool needs { std.sys.Fs
     true
 }
 
-pub fn quarantine_list(home: str, site: Site) -> Overview needs { std.sys.Fs } fails { std.sys.IoError } {
-    let view = Overview { active: true, bin: true, title: "Quarantine · ${printable(site.name)}" }
+pub fn quarantine_list(home: str, site: Site, da: bool = false) -> Overview needs { std.sys.Fs } fails { std.sys.IoError } {
+    let view = Overview { active: true, bin: true, title: "${tr(da, "Quarantine")} · ${printable(site.name)}" }
     let dir = bin_dir(home, site)
     let total: u64 = 0
     let invalid: u64 = 0
@@ -81,8 +81,8 @@ pub fn quarantine_list(home: str, site: Site) -> Overview needs { std.sys.Fs } f
         }
     }
     if invalid > 0 { view.message = "$invalid incomplete or changed receipts · inspect quarantine manually." }
-    view.summary = "${counted(view.files.len(), "image")} · ${space_label(total)} still on disk"
-    if view.files.is_empty() { view.lines.push("No verified files in quarantine.") }
+    view.summary = if da { "Billeder: ${view.files.len()} · ${space_label(total)} stadig på disken" } else { "${counted(view.files.len(), "image")} · ${space_label(total)} still on disk" }
+    if view.files.is_empty() { view.lines.push(if da { "Ingen bekræftede filer i karantæne." } else { "No verified files in quarantine." }) }
     view
 }
 

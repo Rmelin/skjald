@@ -66,11 +66,13 @@ pub fn all_sites(home: str, cfg: Config, s: Screen) -> Overview needs { std.sys.
         total.micro += t.micro
         total.drafts += t.drafts
         total.issues += t.issues
-        view.lines.push(site_row(name, t, git, s.stars.contains("site:$name")))
-        view.details.push("$name · ${counted(t.articles + t.micro, "post")} · ${counted(t.drafts, "draft")} · ${counted(t.issues, "warning")} · Git: $git")
+        view.lines.push(site_row(name, t, tr(s.da, git), s.stars.contains("site:$name")))
+        view.details.push(if s.da { "$name · ${t.articles + t.micro} indlæg · kladder: ${t.drafts} · advarsler: ${t.issues} · Git: ${tr(true, git)}" }
+            else { "$name · ${counted(t.articles + t.micro, "post")} · ${counted(t.drafts, "draft")} · ${counted(t.issues, "warning")} · Git: $git" })
     }
-    view.summary = "${counted(s.sites.len(), "site")} · ${counted(total.articles + total.micro, "post")} · ${counted(total.drafts, "draft")} · ${counted(total.issues, "warning")}"
-    if skipped > 0 { view.summary.push(" · $skipped unreadable") }
+    view.summary = if s.da { "Hjemmesider: ${s.sites.len()} · ${total.articles + total.micro} indlæg · kladder: ${total.drafts} · advarsler: ${total.issues}" }
+        else { "${counted(s.sites.len(), "site")} · ${counted(total.articles + total.micro, "post")} · ${counted(total.drafts, "draft")} · ${counted(total.issues, "warning")}" }
+    if skipped > 0 { view.summary.push(if s.da { " · $skipped ulæselige" } else { " · $skipped unreadable" }) }
     view
 }
 
@@ -127,17 +129,17 @@ pub fn audit_preview(view: Overview) -> str {
 
 pub fn draw_audit(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u64) {
     let view = s.overview
-    line(mut v, " ${view.title}", p.accent, p.panel, true)
+    line(mut v, " ${tr(p.da, view.title)}", p.accent, p.panel, true)
     if !view.question.is_empty() {
         let file = view.files[view.cursor]
         let action = if view.question == "DELETE" { "Permanent deletion · cannot undo" }
             else if view.question == "RESTORE" { "Restore to original path · never overwrite" }
             else { "Move to quarantine · dynamic references may still use this file" }
-        line(mut v, " $action", p.yellow, p.base, true)
+        line(mut v, " ${tr(p.da, action)}", p.yellow, p.base, true)
         line(mut v, " ${space_label(file.size)} · ${file.origin}", p.muted, p.base, false)
         v.text(printable(file.path), .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
-        line(mut v, " Type ${view.question}: ${view.typed}▏", p.yellow, p.panel, true)
-        line(mut v, " Enter confirm   Esc cancel", p.muted, p.panel, false)
+        line(mut v, " ${tr(p.da, "Type")} ${view.question}: ${view.typed}▏", p.yellow, p.panel, true)
+        line(mut v, if p.da { " Enter bekræft   Esc annullér" } else { " Enter confirm   Esc cancel" }, p.muted, p.panel, false)
         return
     }
     if view.detail && view.cursor < view.lines.len() {
@@ -170,22 +172,22 @@ pub fn draw_audit(s: Screen, mut v: tui.View<u8>, p: Palette, rows: u64, cols: u
         }
     }
     v.spacer(.Fill, .Fill)
-    let hint = if view.bin { " r restore   D delete permanently   Q audit" }
-        else if view.cursor < view.candidates { " x quarantine   Q view quarantine" } else { " Read only   Q view quarantine" }
+    let hint = if view.bin { if p.da { " r gendan   D slet permanent   Q analyse" } else { " r restore   D delete permanently   Q audit" } }
+        else if view.cursor < view.candidates { if p.da { " x flyt til karantæne   Q vis karantæne" } else { " x quarantine   Q view quarantine" } } else { if p.da { " Skrivebeskyttet   Q vis karantæne" } else { " Read only   Q view quarantine" } }
     line(mut v, if view.message.is_empty() { hint } else { printable(view.message) }, p.yellow, p.base, false)
-    line(mut v, " ↑↓ move   Space preview   g/G first/last   Esc back", p.muted, p.panel, false)
+    line(mut v, if p.da { " ↑↓ flyt   Space vis   g/G første/sidste   Esc tilbage" } else { " ↑↓ move   Space preview   g/G first/last   Esc back" }, p.muted, p.panel, false)
 }
 
 pub fn draw_overview(view: Overview, mut v: tui.View<u8>, p: Palette, rows: u64) {
-    line(mut v, " ${view.title}", p.accent, p.panel, true)
+    line(mut v, " ${tr(p.da, view.title)}", p.accent, p.panel, true)
     line(mut v, " ${view.summary}", p.blue, p.base, true)
-    let header = if view.sites { "     Site                        Posts     Drafts    Warnings  Git" }
+    let header = if view.sites { if p.da { "     Hjemmeside                 Indlæg    Kladder   Advarsler Git" } else { "     Site                        Posts     Drafts    Warnings  Git" } }
         else { " Check candidates manually · templates and external references may use images" }
     line(mut v, header, p.muted, p.base, false)
     if view.detail && view.cursor < view.lines.len() {
         let text = if view.sites { view.details[view.cursor].clone() } else { view.lines[view.cursor].clone() }
         v.text(printable(text), .{ width: .Fill, height: .Fill, wrap: true, foreground: p.text })
-        line(mut v, " ↑↓ move   Esc back", p.muted, p.panel, false)
+        line(mut v, if p.da { " ↑↓ flyt   Esc tilbage" } else { " ↑↓ move   Esc back" }, p.muted, p.panel, false)
         return
     }
     let page = rows - 5
@@ -194,6 +196,6 @@ pub fn draw_overview(view: Overview, mut v: tui.View<u8>, p: Palette, rows: u64)
         choice(mut v, printable(view.lines[i]), view.cursor == i, p)
     }
     v.spacer(.Fill, .Fill)
-    let hint = if view.sites { " ↑↓ select   Enter open   Space details   Esc back" } else { " Read only   ↑↓ scroll   Space details   g/G first/last   Esc back" }
+    let hint = if view.sites { if p.da { " ↑↓ vælg   Enter åbn   Space detaljer   Esc tilbage" } else { " ↑↓ select   Enter open   Space details   Esc back" } } else { if p.da { " Skrivebeskyttet   ↑↓ rul   Space detaljer   g/G første/sidste   Esc tilbage" } else { " Read only   ↑↓ scroll   Space details   g/G first/last   Esc back" } }
     line(mut v, hint, p.muted, p.panel, false)
 }

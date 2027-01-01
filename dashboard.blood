@@ -83,6 +83,7 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
     let warning_index: u64 = 0
     let previews = true
     loop {
+        let da = if read_appearance(prefs) is .Some(a) { a.language == "da" } else { false }
         let configured = std.sys.Fs.exists(path) ?? return problem("Cannot check $path.")
         let cfg = if configured { load_config(path) ?? return problem("Invalid configuration: $path. No changes made.") }
             else { Config { active: "", sites: [] } }
@@ -117,6 +118,7 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         inspect_posts(home, site, mut posts)
         let totals = summary(posts)
         let state = Screen {
+            da,
             active_site: .Some(site.clone()),
             tax: site.taxonomies.clone(),
             name: move name, branch: git.branch.clone(), git: git.status.clone(), sites: [],
@@ -175,6 +177,22 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         }
         loop {
             if run_screen(mut state) != 0 { return problem("Terminal unavailable. Try skjald status.") }
+            if state.operation == "taxonomy" && state.catalog.mode == "Quick assign" {
+                state.catalog.active = false
+                let result = fix_session(home, site, mut state)
+                if state.fixes.request == "apply" {
+                    state.operation = "quick-finished"
+                    state.notice = result.clone()
+                    break
+                }
+                state.catalog.active = true
+                state.catalog.message = result.clone()
+                state.catalog.mode = ""
+                state.fixes = FixView {}
+                state.operation = ""
+                state.requested = ""
+                continue
+            }
             if state.operation == "reveal-post" || state.operation == "review-trash" {
                 let selected = state.posts[state.visible[state.cursor]]
                 if state.operation == "reveal-post" { state.notice = reveal_post(selected) }
@@ -195,7 +213,7 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
                 }
                 let file = state.overview.files[state.overview.cursor]
                 let message = change_image(home, site, file, action) ?? "Operation stopped. Check quarantine and permissions."
-                state.overview = quarantine_list(home, site) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
+                state.overview = quarantine_list(home, site, state.da) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
                 state.overview.message = move message
                 if state.library.active {
                     state.library.photos = media_library(site) ?? []
@@ -210,10 +228,10 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
             if state.operation == "all-sites" || state.operation == "audit" || state.operation == "quarantine-list" {
                 if state.operation == "all-sites" { state.overview = all_sites(home, cfg, state) }
                 else if state.operation == "quarantine-list" {
-                    state.overview = quarantine_list(home, site) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
+                    state.overview = quarantine_list(home, site, state.da) ?? Overview { active: true, bin: true, title: "Cannot read quarantine" }
                 }
                 else {
-                    state.overview = audit_images(site, state.posts) ?? {
+                    state.overview = audit_images(site, state.posts, state.da) ?? {
                         state.notice = "Cannot read media directories."
                         Overview {}
                     }
@@ -258,8 +276,8 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
             state.thumb = Thumbnail {}
         }
         if state.changed {
-            let updated = Appearance { theme: state.theme.clone(), icons: state.icons }
-            std.sys.Fs.write_atomic(prefs, std.json.encode_pretty(updated)) ?? return problem("Cannot save $prefs.")
+            let updated = Appearance { theme: state.theme.clone(), icons: state.icons, language: if state.da { "da" } else { "en" } }
+            if !store_appearance(home, updated) { return problem("Cannot save $prefs.") }
         }
         if !state.refresh && state.next_site.is_empty() && !state.form.save && !state.edit && !state.request_import && state.operation.is_empty() { return 0 }
         theme = state.theme.clone()
@@ -271,7 +289,9 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
         select_path = ""
         if state.section == 8 && (state.refresh || state.edit || state.form.save) { calendar_day = state.cal.day.clone() }
         show_stats = state.section == 10 && state.refresh
-        if state.operation == "taxonomy" {
+        if state.operation == "quick-finished" {
+            notice = state.notice.clone()
+        } else if state.operation == "taxonomy" {
             state.catalog.active = false
             notice = fix_session(home, site, mut state)
         } else if state.operation == "trash-post" {

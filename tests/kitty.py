@@ -76,6 +76,10 @@ def check(base, program, term):
 
     try:
         cover = image()
+        os.write(master, b"c")
+        image(needs_delete=True)
+        os.write(master, b"\x1b")
+        image(needs_delete=True)
         os.write(master, b"lx")
         review = read_until(b"TRASH")
         assert b"\x1b[?1049l" not in review

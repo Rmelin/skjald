@@ -132,9 +132,9 @@ pub fn trash_key(mut s: Screen, code: u32, kind: u8) -> tui.Action {
 
 pub fn draw_trash(review: TrashReview, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let kind = if review.draft { "Draft" } else { "Post" }
-    line(mut v, " Move to Trash? · $kind · ${review.title}", p.yellow, p.panel, true)
+    line(mut v, if p.da { " Flyt til papirkurven? · ${tr(true, kind)} · ${review.title}" } else { " Move to Trash? · $kind · ${review.title}" }, p.yellow, p.panel, true)
     let scope_label = if review.bundle { "Entire folder" } else { "Markdown only" }
-    line(mut v, " $scope_label · ${counted(review.files.len(), "file")} · local only", p.red, p.base, true)
+    line(mut v, if p.da { " ${tr(true, scope_label)} · ${review.files.len()} fil(er) · kun lokalt" } else { " $scope_label · ${counted(review.files.len(), "file")} · local only" }, p.red, p.base, true)
     let space = if rows >= 14 { 4u64 } else { 2u64 }
     v.col(.{ width: .Fill, height: .Fixed { cells: space.to_u16() }, clip: true }) { mut v =>
         v.text(review.target, .{ width: .Fill, wrap: true, foreground: p.blue })
@@ -143,6 +143,6 @@ pub fn draw_trash(review: TrashReview, mut v: tui.View<u8>, p: Palette, rows: u6
         line(mut v, " ${i+1}  ${review.files[i]}", p.text, p.base, false)
     }
     v.spacer(.Fill, .Fill)
-    line(mut v, " Type TRASH: ${review.typed}▏", p.yellow, p.panel, true)
-    line(mut v, " Enter confirm   Esc cancel   ↑↓ files", p.muted, p.base, false)
+    line(mut v, if p.da { " Skriv TRASH: ${review.typed}▏" } else { " Type TRASH: ${review.typed}▏" }, p.yellow, p.panel, true)
+    line(mut v, if p.da { " Enter bekræft   Esc annullér   ↑↓ filer" } else { " Enter confirm   Esc cancel   ↑↓ files" }, p.muted, p.base, false)
 }

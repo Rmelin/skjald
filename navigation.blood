@@ -1,6 +1,7 @@
 namespace skjald
 
 pub struct Screen {
+    da: bool = false,
     active_site: Option<Site> = .None,
     tax: Taxonomies = Taxonomies {},
     catalog: Catalog = Catalog {},
@@ -37,6 +38,7 @@ pub struct Screen {
     reader: Reader = Reader {},
     post_info: bool = false,
     help: bool = false,
+    manual: Manual = Manual {},
     typing: bool = false,
     query: str = "",
     icons: bool = true,
@@ -116,7 +118,7 @@ pub fn change_section(mut s: Screen, index: u64) {
 
 pub fn row_count(s: Screen) -> u64 {
     if s.section == 5 { return s.sites.len() }
-    if s.section == 6 { return 4 }
+    if s.section == 6 { return 5 }
     if s.section == 7 { return s.records.len() }
     if s.section == 10 { return s.stats.months.len() + s.stats.upcoming.len() }
     s.visible.len()
@@ -124,8 +126,24 @@ pub fn row_count(s: Screen) -> u64 {
 
 pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
     let .Key { code, kind, mods, .. } = ev else { return .None }
+    if s.manual.active {
+        if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+        if kind == terminal.KEY_REPEAT && (code == 'V' || code == 'q' || code == terminal.KEY_ESCAPE) { return .None }
+        return manual_key(mut s.manual, code)
+    }
+    if kind == terminal.KEY_PRESS && (code == 12 || ((mods & terminal.MOD_CTRL) != 0 && (code == 'l' || code == 'L'))) &&
+        ((s.setup.active && !s.setup.review) || (!s.setup.active && !s.fixes.active && !s.importer.active && !s.library.active &&
+        !s.catalog.active && !s.overview.active && !s.meta.active && !s.form.active && !s.commands.active &&
+        !s.typing && s.trash.token.is_empty() && s.cal.mode.is_empty() && s.review.is_empty())) {
+        s.da = !s.da
+        s.changed = true
+        s.notice = if s.da { "Sprog: Dansk · Ctrl+L English" } else { "Language: English · Ctrl+L Dansk" }
+        return .Redraw
+    }
     if s.catalog.active {
         if kind == terminal.KEY_RELEASE || (mods & terminal.MOD_CTRL) != 0 { return .None }
+        if kind == terminal.KEY_REPEAT && s.catalog.panel == "Quick" &&
+            (code == 's' || code == 'y' || code == terminal.KEY_ENTER || (code >= '0' && code <= '9')) { return .None }
         return catalog_key(mut s, code)
     }
     if !s.trash.token.is_empty() {
@@ -151,7 +169,13 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
     let enter = code == terminal.KEY_ENTER
     let esc = code == terminal.KEY_ESCAPE
     if s.fixes.active { return fix_key(mut s, code, kind) }
-    if s.library.active { return media_key(mut s, code) }
+    if s.library.active {
+        if !s.library.typing && (code == '?' || s.help) {
+            if code == '?' || esc || enter { s.help = !s.help }
+            return .Redraw
+        }
+        return media_key(mut s, code)
+    }
     if s.importer.active {
         if kind == terminal.KEY_REPEAT && (code == 'Y' || code == 'y') { return .None }
         return import_key(mut s.importer, code)
@@ -189,6 +213,10 @@ pub fn handle(mut s: Screen, ev: terminal.Event) -> tui.Action {
 }
 
 pub fn dashboard_key(mut s: Screen, code: u32) -> tui.Action {
+    if code == 'V' {
+        open_manual(mut s)
+        return .Redraw
+    }
     let enter = code == terminal.KEY_ENTER
     let esc = code == terminal.KEY_ESCAPE
     if code == 'q' { return .Quit }
@@ -214,7 +242,9 @@ pub fn dashboard_key(mut s: Screen, code: u32) -> tui.Action {
     if code == 'c' || code == 'K' || (s.section == 11 && (enter || code == 'l' || code == terminal.KEY_RIGHT)) {
         let tags = code == 'K'
         if (tags && !s.tax.tags) || (!tags && !s.tax.categories) { s.notice = "Disabled for this site · E settings" }
-        else { s.catalog = catalog_for(s.posts, tags) }
+        else { s.catalog = catalog_for(s.posts, tags)
+            s.catalog.da = s.da
+        }
         return .Redraw
     }
     if code == 'O' || code == 'x' {
@@ -389,8 +419,8 @@ pub fn dashboard_key(mut s: Screen, code: u32) -> tui.Action {
             s.next_site = s.sites[s.cursor].clone()
             return .Quit
         } else if s.section == 6 {
-            if s.cursor >= 2 {
-                s.operation = if s.cursor == 2 { "edit-site" } else { "add-site" }
+            if s.cursor >= 3 {
+                s.operation = if s.cursor == 3 { "edit-site" } else { "add-site" }
                 return .Quit
             }
             s.changed = true
@@ -400,7 +430,8 @@ pub fn dashboard_key(mut s: Screen, code: u32) -> tui.Action {
                     "latte" => "nord",
                     _ => "mocha",
                 }
-            } else { s.icons = !s.icons }
+            } else if s.cursor == 1 { s.icons = !s.icons }
+            else { s.da = !s.da }
         } else if !s.visible.is_empty() || (s.section == 7 && !s.records.is_empty()) { s.detail = !s.detail
             s.reader = Reader {}
             s.post_info = false

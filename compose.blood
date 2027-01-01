@@ -1,6 +1,7 @@
 namespace skjald
 
 pub struct Composer {
+    completion: Completion = Completion {},
     tax: Taxonomies = Taxonomies {},
     active: bool = false,
     micro: bool = false,
@@ -16,6 +17,10 @@ pub fn new_composer(s: Screen, micro: bool) -> Composer {
         fields: if micro { s.micro_fields.clone() } else { s.article_fields.clone() } }
     if micro { form.values = ["", "", "", "", "", "", ""] }
     form.values[2] = s.tax.default_category.clone()
+    if s.tax.categories {
+        let c = catalog_for(s.posts, false)
+        form.completion = Completion { names: c.names.clone(), counts: c.counts.clone() }
+    }
     for field in form.fields { form.values.push(field.value.clone()) }
     form
 }
@@ -44,6 +49,7 @@ pub fn input_key(mut text: str, code: u32) {
 }
 
 pub fn compose_key(mut s: Screen, code: u32) -> tui.Action {
+    if complete_category(mut s.form, code) { return .Redraw }
     if code == terminal.KEY_ESCAPE {
         if s.form.review { s.form.review = false }
         else { s.form = Composer {} }
@@ -96,10 +102,18 @@ pub fn terminal_input(mut s: Screen, ev: terminal.Event, rx: [u8]) -> tui.Action
         let end = start + span.len.to_u64()
         if end > rx.len() { return .None }
         let text = printable(std.text.from_utf8_lossy(rx[start..end]))
+        if s.manual.active {
+            if !s.manual.typing { return .None }
+            s.manual.query.push(text)
+            search_manual(mut s.manual)
+            return .Redraw
+        }
         if s.catalog.active {
+            if s.catalog.help || !s.catalog.panel.is_empty() { return .None }
             if s.catalog.typing { s.catalog.input.push(text) }
             else if s.catalog.searching { s.catalog.query.push(text)
                 filter_catalog(mut s.catalog, s.posts)
+                update_hints(mut s.catalog, s.posts)
             }
         } else if s.meta.active {
             let i = s.meta.field
@@ -114,6 +128,7 @@ pub fn terminal_input(mut s: Screen, ev: terminal.Event, rx: [u8]) -> tui.Action
             s.library.query.push(text)
             search_media(mut s.library)
         } else if s.form.active && !s.form.review {
+            s.form.completion.cursor = 0
             let index = s.form.field
             s.form.values[index].push(text)
         } else if !s.cal.mode.is_empty() {
@@ -130,7 +145,7 @@ pub fn terminal_input(mut s: Screen, ev: terminal.Event, rx: [u8]) -> tui.Action
 pub fn draw_form(form: Composer, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let kind = if form.micro { "micropost" } else { "article" }
     let heading = if form.review { "Review" } else { "New" }
-    line(mut v, " $heading $kind  ·  Draft", p.accent, p.base, true)
+    line(mut v, if p.da { " ${tr(true, heading)} ${tr(true, kind)}  ·  Kladde" } else { " $heading $kind  ·  Draft" }, p.accent, p.base, true)
     let first = if form.micro { "Text" } else { "Title" }
     let labels: Vec<str> = [first, "Tags", "Categories", "Description", "Expires", "Publish", "Image"]
     let hints: Vec<str> = ["required", "comma-separated", "comma-separated", "optional", "7d or RFC 3339", "RFC 3339", "local file path"]
@@ -143,6 +158,21 @@ pub fn draw_form(form: Composer, mut v: tui.View<u8>, p: Palette, rows: u64) {
     }
     let count = labels.len()
     let active = form.field
+    if active == 2 && !form.review {
+        let options = completions(form)
+        if !options.is_empty() {
+            line(mut v, if p.da { " Kategorier: ${form.values[2]}▏" } else { " Categories: ${form.values[2]}▏" }, p.text, p.base, true)
+            let page = std.num.min(rows-7, 5u64)
+            let selected = form.completion.cursor % options.len()
+            let start = selected / page * page
+            for i in start..std.num.min(options.len(), start+page) {
+                let name = options[i]
+                choice(mut v, "$name · ${form.completion.counts.lookup(name) ?? 0}", i == selected, p)
+            }
+            line(mut v, if p.da { " ↑↓ vælg   Tab indsæt   → behold tekst" } else { " ↑↓ choose   Tab insert   → keep typed" }, p.muted, p.base, false)
+            return
+        }
+    }
     let page = rows - 6
     let start = (active / page) * page
     for i in start..std.num.min(start + page, count) {
@@ -154,11 +184,11 @@ pub fn draw_form(form: Composer, mut v: tui.View<u8>, p: Palette, rows: u64) {
             value = move slug
         }
         if value.is_empty() && i != active { value = "(${hints[i]})" }
-        choice(mut v, "${labels[i]}: $value$caret", !form.review && i == active, p)
+        choice(mut v, "${if i < 7 { tr(p.da, labels[i]) } else { labels[i].clone() }}: $value$caret", !form.review && i == active, p)
     }
     if form.review {
-        line(mut v, " Save as draft? Nothing will be published.", p.yellow, p.base, true)
+        line(mut v, if p.da { " Gem som kladde? Intet udgives." } else { " Save as draft? Nothing will be published." }, p.yellow, p.base, true)
     } else {
-        line(mut v, " ${active + 1}/$count · ${hints[active]}", p.muted, p.base, false)
+        line(mut v, " ${active + 1}/$count · ${tr(p.da, hints[active])}", p.muted, p.base, false)
     }
 }

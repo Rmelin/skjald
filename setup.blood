@@ -18,7 +18,7 @@ pub fn setup_labels() -> Vec<str> {
      "Image format", "Max width", "Quality", "Author", "Default image", "Article fields", "Micro fields",
      "Preview port", "Git branch", "Commit", "Push", "Git remote", "Deployment", "Destination", "SSH port",
      "Delete remote", "Script", "Required files", "Layout override",
-     "Categories", "Tags", "Multiple categories", "Require category", "Default category"]
+     "Categories", "Tags", "Multiple categories", "Require category", "Default category", "Category sync"]
 }
 
 priv fn field_text(fields: Vec<DraftField>) -> str {
@@ -76,7 +76,7 @@ pub fn setup_values(site: Site) -> Vec<str> {
      "${pubcfg.commit}", "${pubcfg.push}", pubcfg.remote.clone(), pubcfg.method.clone(), pubcfg.target.clone(),
      "${pubcfg.port}", "${pubcfg.delete}", argv_text(pubcfg.script), argv_text(pubcfg.required), pubcfg.layout_dir.clone(),
      "${site.taxonomies.categories}", "${site.taxonomies.tags}", "${site.taxonomies.multiple}",
-     "${site.taxonomies.required}", site.taxonomies.default_category.clone()]
+     "${site.taxonomies.required}", site.taxonomies.default_category.clone(), site.category_sync.clone()]
 }
 
 pub fn setup_path(raw: str, root: str, user: str) -> str {
@@ -217,6 +217,7 @@ pub fn setup_candidate(mut form: Setup, mut site: Site, cfg: Config, user: str) 
         return invalid(mut form, 28, "Enable categories or clear the requirement and default.")
     }
     if v[32].contains(",") { return invalid(mut form, 32, "Enter one category.") }
+    site.category_sync = v[33].clone()
     if !site.publishing.layout_dir.is_empty() && !setup_dir(site.publishing.layout_dir) { return invalid(mut form, 27, "Check layout directory.") }
     let error = target_error(site)
     if !error.is_empty() { return invalid(mut form, if site.publishing.method == "script" { 25 } else { 22 }, error) }

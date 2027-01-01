@@ -92,7 +92,7 @@ pub fn media_key(mut s: Screen, code: u32) -> tui.Action {
 
 pub fn draw_media(lib: Library, mut v: tui.View<u8>, p: Palette, rows: u64) {
     let caret = if lib.typing { "▏" } else { "" }
-    line(mut v, " Media · ${lib.matches.len()}/${lib.photos.len()}  /${printable(lib.query)}$caret", p.accent, p.base, true)
+    line(mut v, " ${tr(p.da, "Media")} · ${lib.matches.len()}/${lib.photos.len()}  /${printable(lib.query)}$caret", p.accent, p.base, true)
     if lib.matches.is_empty() { return }
     let selected = lib.photos[lib.matches[lib.cursor]]
     line(mut v, " ${printable(selected.path)}", p.muted, p.base, false)
