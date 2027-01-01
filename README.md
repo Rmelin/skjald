@@ -34,4 +34,4 @@ Start `skjald`. Press `V` for the user guide and `/` to search it.
 
 [Install](docs/install.md) · [Get started](docs/manual-en.md#get-started) · [Shortcuts](docs/manual-en.md#keyboard-shortcuts) · [User guide](docs/manual-en.md) · [Reference](docs/guide.md)
 
-[![skjald – Coastal Journal](docs/dashboard.svg)](docs/tour.gif)
+[![Skjald – dansk overblik med eksempelindlæg / Danish dashboard with sample posts](docs/skjald-dashboard.png)](docs/tour.gif)
