@@ -19,6 +19,7 @@ def check(base):
     (root / "hugo.toml").write_text('timeZone = "Europe/Copenhagen"\n')
     site = dict(name="test", root=str(root), articles=str(blog), micro=str(micro))
     (base / "config.json").write_text(json.dumps(dict(active="test", sites=[site])))
+    (base / "config.json").chmod(0o600)
     env = dict(os.environ, SKJALD_HOME=str(base))
     post = blog / "sample.md"
     raw = b"---\r\ntitle: Sample\r\ndate: 2020-03-04\r\ndraft: true\r\nextra: 3 # keep\r\n---\r\nBody"

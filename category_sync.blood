@@ -124,7 +124,8 @@ pub fn update_category_pairs(home: str, site: Site, clean: Vec<CategoryPair>) ->
         let old = std.json.decode<Baseline>(raw) ?? return warning.clone()
         if !check.error.is_empty() || old != pair.previous || check.assets != pair.assets ||
             digest(check.hugo) != pair.hugo || digest(check.source) != pair.source { return warning.clone() }
-        std.sys.Fs.write_atomic(path, std.json.encode(check.current)) ?? return warning.clone()
+        if !private_dir(std.path.join(home, "sync")) { return warning.clone() }
+        private_write(path, std.json.encode(check.current)) ?? return warning.clone()
     }
     ""
 }

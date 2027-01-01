@@ -71,7 +71,7 @@ priv fn edit_proposal(site: Site, mut item: Repair) -> str
     let temp = std.r#test.TempDir.with_prefix("skjald-review")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let path = temp.join("suggestion.md")?
-    exclusive_write(path, item.after)?
+    exclusive_write(path, item.after, 384u32)?
     if !open_editor(site, path) { return "Editor failed. Original unchanged." }
     item.after = repair_read(path) ?? return "Cannot read edited suggestion."
     item.reason = validate_repair(item)

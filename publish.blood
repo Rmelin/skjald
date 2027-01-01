@@ -51,10 +51,12 @@ pub fn git_state(site: Site, committing: bool) -> GitState needs { std.sys.Fs, s
     GitState { branch: move name, head: head.output.trim(), changes: changes.output.clone(), content: move content }
 }
 
-pub fn approve(action: str, site: Site) -> bool needs { std.sys.Stdio } {
+pub fn approve(action: str, site: Site, da: bool = false) -> bool needs { std.sys.Stdio } {
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return false }
     let phrase = "$action ${site.name}"
-    std.sys.Stdio.write_out("\nType '${printable(phrase)}' to continue, or press Enter to cancel: ") ?? return false
+    let prompt = if da { "\nSkriv '${printable(phrase)}' for at fortsætte, eller tryk Enter for at annullere: " }
+        else { "\nType '${printable(phrase)}' to continue, or press Enter to cancel: " }
+    std.sys.Stdio.write_out(prompt) ?? return false
     let input = std.bytes.Bytes.new()
     let size = std.sys.Stdio.read_in_max(mut input, 512) ?? return false
     if size == 0 { return false }
@@ -64,6 +66,32 @@ pub fn approve(action: str, site: Site) -> bool needs { std.sys.Stdio } {
 
 priv fn report(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for line in text.lines() { std.sys.Stdio.write_out("${printable(line)}\n")? }
+}
+
+// Use Git's NUL-delimited paths, including untracked files outside the
+// configured article sections. Do not infer file names from display output.
+priv fn report_git_drafts(site: Site, da: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let files = invoke(site, ["git", "ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", "content/"])
+    if !files.error.is_empty() { return files.error.clone() }
+    let nul = ""
+    std.text.push_char(mut nul, std.text.Char(0))
+    for path in files.output.split(nul) {
+        if !path.starts_with("content/") || !fold(path).ends_with(".md") { continue }
+        let full = std.path.join(site.root, path)
+        if !std.sys.Fs.exists(full)? { continue }
+        let raw = repair_read(full) ?? {
+            report(if da { "ADVARSEL: Kan ikke kontrollere kladdestatus: $path" } else { "WARNING: Cannot check draft status: $path" })?
+            continue
+        }
+        let post = Post { path: full.clone(), micro: false }
+        metadata(raw, mut post)
+        if post.draft {
+            report(if da { "ADVARSEL: Kladde i Git-commit: $path" } else { "WARNING: Draft in Git commit: $path" })?
+        } else if !post.issue.is_empty() {
+            report(if da { "ADVARSEL: Kontrollér metadata før commit: $path" } else { "WARNING: Review metadata before commit: $path" })?
+        }
+    }
+    ""
 }
 
 priv fn validate_posts(home: str, site: Site) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -107,6 +135,7 @@ priv fn publish_flow(home: str, site: Site, dest: str, mut run: Run) -> str
     let build_only = run.action == "build"
     let publish = run.action == "publish"
     let transfer = cfg.method != "none"
+    let da = if read_appearance(std.path.join(home, "appearance.json")) is .Some(a) { a.language == "da" } else { false }
     report("${run.action} · ${site.name} · ${site.root}")?
     let invalid = validate_posts(home, site)?
     if !invalid.is_empty() { return invalid }
@@ -131,8 +160,6 @@ priv fn publish_flow(home: str, site: Site, dest: str, mut run: Run) -> str
             if before.changes.is_empty() { report("Working tree clean.")? }
             else { report("Working tree changes:\n${before.changes}")? }
         }
-        if publish && cfg.commit && !before.content.is_empty() { report("Commit all changes under content/ (including draft files).")? }
-        if publish && cfg.push { report("Push to ${cfg.remote} ${cfg.branch}.")? }
         if transfer {
             if cfg.method == "script" { report("Run script: ${cfg.script[0]}")? }
             else { report("Target: ${cfg.target} · ${cfg.method}")? }
@@ -160,18 +187,53 @@ priv fn publish_flow(home: str, site: Site, dest: str, mut run: Run) -> str
         if plan.output.is_empty() { report("Destination is up to date.")? }
         else { report(plan.output)? }
     }
+    // Keep the Git warning visible after potentially long rsync output.
+    if publish && cfg.commit && !before.content.is_empty() {
+        report(if da { "ADVARSEL: Git medtager alle ændringer under content/, også kladder og sletninger." }
+            else { "WARNING: Git commits all changes under content/, including drafts and deletions." })?
+        let issue = report_git_drafts(site, da)?
+        if !issue.is_empty() { return issue }
+    }
+    if publish && cfg.push {
+        report("Push: ${cfg.remote} ${cfg.branch}.")?
+        report(if da { "ADVARSEL: Push kan offentliggøre kladder, også fra tidligere commits. Hugo skjuler dem kun på hjemmesiden." }
+            else { "WARNING: Push can expose drafts, including earlier commits. Hugo excludes drafts only from the built site." })?
+    }
     if run.dry {
         run.status = "dry-run"
         run.detail = "No commit, push, script or upload."
         return ""
     }
-    run.stage = "approval"
-    if !approve(run.action, site) {
-        run.status = "cancelled"
-        run.detail = "No approval received."
+    // Collect every required consent before changing the index, branch or target.
+    let git = publish && (cfg.push || (cfg.commit && !before.content.is_empty()))
+    if !git && !transfer {
+        run.status = "unchanged"
+        run.detail = "No content changes to commit."
         return ""
     }
+    if git {
+        run.stage = "Git approval"
+        report(if da { "Godkend de viste Git-trin." } else { "Approve the Git steps shown above." })?
+        if !approve("git", site, da) {
+            run.status = "cancelled"
+            run.detail = "Git cancelled. No Git writes or deployment."
+            return ""
+        }
+    }
+    if transfer {
+        run.stage = "deployment approval"
+        let destination = if cfg.method == "script" { cfg.script[0].clone() } else { cfg.target.clone() }
+        report(if da { "Godkend udrulning til $destination." } else { "Approve deployment to $destination." })?
+        if !approve("deploy", site, da) {
+            run.status = "cancelled"
+            run.detail = "Deployment cancelled. No Git writes or deployment."
+            return ""
+        }
+    }
     run.stage = "recheck"
+    let current_cfg = load_config(std.path.join(home, "config.json")) ?? return "Cannot recheck settings."
+    let active = lookup(current_cfg, current_cfg.active) ?? return "Cannot recheck active site."
+    if std.json.encode(active) != std.json.encode(site) { return "Site settings changed. Review again." }
     let after = git_state(site, publish && cfg.commit)
     if !after.error.is_empty() { return after.error.clone() }
     if before.head != after.head || before.changes != after.changes || before.branch != after.branch {
@@ -180,12 +242,7 @@ priv fn publish_flow(home: str, site: Site, dest: str, mut run: Run) -> str
     let current: Map<str, std.sys.Stat> = Map.new()
     if std.sys.Fs.exists(content)? { content_snapshot(content, mut current)? }
     if files != current { return "Content changed since the build. Review again." }
-    if !transfer && !cfg.push && before.content.is_empty() {
-        run.status = "unchanged"
-        run.detail = "No content changes to commit."
-        return ""
-    }
-    if publish {
+    if git {
         let err = git_publish(site, before, mut run)
         if !err.is_empty() { return err }
     }
@@ -214,13 +271,16 @@ pub fn release(site: Site, home: str, action: str, dry: bool) -> u8
         started: std.time.format_rfc3339(std.sys.Clock.wall()),
     }
     let base = if action == "build" { std.path.join(home, "builds") } else { std.sys.temp_dir() }
-    std.sys.Fs.make_dir_all(base)?
+    if action == "build" {
+        if !private_dir(base) { return problem("Unsafe build directory.") }
+    } else { std.sys.Fs.make_dir_all(base)? }
     let temp = std.r#test.TempDir.new_in(base, "skjald")?
     let dest = temp.join("site") ?? {
         std.r#test.TempDir.close_quiet(move temp)
         return problem("Cannot create build directory.")
     }
     let error = try {
+        // rsync -a copies the mode of this directory. Its parent is private.
         std.sys.Fs.create_dir(dest)?
         save_run(home, records, run)?
         publish_flow(home, site, dest, mut run)?

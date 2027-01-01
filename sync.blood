@@ -193,9 +193,8 @@ priv fn replace_markdown(home: str, site: Site, note: Note, mode: SyncMode, chec
     let old = if mode == .Reverse { check.source.clone() } else { check.hugo.clone() }
     let backup = std.path.join(home, "backups/${check.token}.md")
     let backups = std.path.join(home, "backups")
-    if !std.sys.Fs.exists(backups)? { std.sys.Fs.create_dir_mode(backups, 448u32)? }
-    if std.sys.Fs.lstat(backups)?.kind != .Dir { return Outcome { error: "Unsafe backup directory." } }
-    if !std.sys.Fs.exists(backup)? { exclusive_write(backup, old)? }
+    if !private_dir(backups) { return Outcome { error: "Unsafe backup directory." } }
+    if !std.sys.Fs.exists(backup)? { exclusive_write(backup, old, 384u32)? }
     let permissions = std.sys.Fs.lstat(plan.path)?.mode.to_u32() & 511u32
     let file = std.sys.AtomicFile.create(plan.path, permissions)?
     file.write_all(plan.text) catch {
@@ -225,9 +224,9 @@ pub fn apply_sync(home: str, site: Site, note: Note, mode: SyncMode, check: Comp
     for item in fresh {
         if item.name != note.name { continue }
         if item.exists != note.exists || compare_note(home, site, item, mode) != check { break }
-        std.sys.Fs.make_dir_all(std.path.join(home, "sync"))?
+        if !private_dir(std.path.join(home, "sync")) { return Outcome { error: "Unsafe sync directory." } }
         if mode == .Link {
-            std.sys.Fs.write_atomic(sync_path(home, site, note), std.json.encode(check.current))?
+            private_write(sync_path(home, site, note), std.json.encode(check.current))?
             return Outcome {}
         }
         let result = if item.exists { replace_markdown(home, site, item, mode, check)? }
@@ -241,7 +240,7 @@ pub fn apply_sync(home: str, site: Site, note: Note, mode: SyncMode, check: Comp
         if !verified || after.current.hugo.is_empty() {
             return Outcome { error: "Files written but changed during sync. Review before retrying." }
         }
-        std.sys.Fs.write_atomic(sync_path(home, site, note), std.json.encode(after.current)) ??
+        private_write(sync_path(home, site, note), std.json.encode(after.current)) ??
             return Outcome { error: "Files written. Could not record sync history." }
         return result
     }

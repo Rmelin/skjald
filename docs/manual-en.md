@@ -118,7 +118,9 @@ Press lowercase `v` to preview the site with drafts. Open the address printed by
 
 Check the Git branch, destination and deployment method under `E`. Start with `d` and `Enter` for a dry run. An rsync dry run may connect over SSH.
 
-`p` opens publication review. Read the plan and check for remote deletions. Approve the displayed Git operations and transfers only when ready. `H` shows deployment history.
+`p` opens publication review. Check files and remote deletions. Git can include drafts and images even when Hugo leaves them out of the site. A push can also share earlier commits.
+
+For a site called Travel, type `git Travel` to approve Git operations and `deploy Travel` to approve deployment. Only planned steps prompt. Press `Enter` without typing at either prompt to cancel both before any Git write or deployment. `H` shows history.
 
 If a draft is missing from the built site, check draft status, publication date, expiry and timezone with `Tab` in the reader.
 

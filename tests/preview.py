@@ -8,10 +8,11 @@ import time
 
 
 EXE = Path(__file__).resolve().parents[1] / "skjald"
+SOCKET = f"preview-{os.getpid()}"
 
 
 def tm(*args):
-    return subprocess.check_output(["tmux", "-L", f"preview-{os.getpid()}", "-f", "/dev/null", *args], text=True)
+    return subprocess.check_output(["tmux", "-L", SOCKET, "-f", "/dev/null", *args], text=True)
 
 
 def expect(*parts):

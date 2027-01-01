@@ -275,6 +275,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Proc
         return 0
     }
     if !home.starts_with("/") { return problem("Set SKJALD_HOME to an absolute path.") }
+    if !argv.is_empty() || !std.sys.Stdio.is_tty(1) {
+        let warning = privacy_warning(home)
+        if !warning.is_empty() { std.sys.Stdio.eprintln("skjald: $warning") }
+    }
     if !argv.is_empty() && argv[0] == "language" {
         if argv.len() != 2 || (argv[1] != "da" && argv[1] != "en") { return problem("skjald language da|en") }
         let a = read_appearance(std.path.join(home, "appearance.json")) ?? Appearance { theme: "mocha", icons: true }

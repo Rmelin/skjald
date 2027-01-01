@@ -18,6 +18,14 @@ __pycache__/
 /todo.md
 /config.json
 /appearance.json
+/favorites.json
+/history.json
+/repairs-*.json
+/sync/
+/builds/
+/quarantine-*/
+/publish.lock
+/.publish.lock.lock
 /backups/
 /docs/*.site.json
 /docs/*-local.md

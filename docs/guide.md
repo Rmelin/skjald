@@ -444,9 +444,15 @@ order: commit, push, deploy. `deploy` skips Git writes. Both commands with
 and requires an authenticated SSH connection with a known host key. Hugo
 may update caches, and skjald records the result locally.
 
-For a live run use `./skjald publish` or `./skjald deploy`. Review the
-changes, then type the exact action and site name, e.g. `publish example`.
-Enter alone cancels. A failure stops subsequent steps. Inspect `history`
+For a live run use `./skjald publish` or `./skjald deploy`. Type `git example`
+to approve the planned Git changes and `deploy example` to approve the
+transfer or deployment script, replacing `example` with the exact site name.
+Only planned steps prompt. All approvals are collected before the first
+Git write or deployment. Enter alone at either prompt cancels both.
+Skjald highlights changed Markdown drafts it can identify. Review the
+whole file list: other formats, assets and drafts from earlier commits
+can also be exposed by a push, even when excluded from the built site.
+A failure stops subsequent steps. Inspect `history`
 before retrying: completed commits, pushes and transfers are not rolled back.
 
 - Git writes default to off and require a branch. Automatic commits include

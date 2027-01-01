@@ -155,7 +155,9 @@ directory. A run starts as `incomplete` in `history.json`; the final update
 records its outcome and stage. The newest 200 entries across sites are kept.
 Keep this file private: errors may contain paths or command output.
 
-After approval, skjald rechecks the Git branch, HEAD, status and file
+Git writes and deployment require separate confirmations, both before
+any Git write or deployment. After approval, skjald rechecks the active
+site settings, Git branch, HEAD, status and file
 metadata under `content/`. This detects edits during review but does not
 lock the working tree or remote. The transfer uses the verified temporary
 build. A successful transfer means the external process returned zero;

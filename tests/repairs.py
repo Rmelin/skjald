@@ -57,7 +57,16 @@ def check(base):
     cli("fix", "--all", "--apply", "--approve", stale, expected=1)
     assert not blank.read_bytes()
     pi.write_bytes(original)
-    apply("--all")
+    # Legacy installations may have pre-existing readable directories.
+    home.chmod(0o755)
+    (home / "backups").mkdir(mode=0o755)
+    (home / "backups").chmod(0o755)
+    assert "Warning: check SKJALD_HOME permissions" in apply("--all")
+    assert home.stat().st_mode & 0o777 == 0o755
+    assert (home / "backups").stat().st_mode & 0o777 == 0o755
+    backups = list((home / "backups").glob("repair-*.md"))
+    assert len(backups) == 2 and all(b.stat().st_mode & 0o777 == 0o600 for b in backups)
+    assert next(home.glob("repairs-*.json")).stat().st_mode & 0o777 == 0o600
     assert "0 finding" in cli("warnings")
     assert pi.read_bytes().endswith(original) and pi.stat().st_mode & 0o777 == 0o600
     assert "draft: true" in pi.read_text() and "date: 2026-11-30" in blank.read_text()

@@ -13,9 +13,11 @@ def check(base):
     blog, vault, home = base / "site/content/blog", base / "notes", base / "config"
     for folder in (blog, vault, home):
         folder.mkdir(parents=True)
+    home.chmod(0o700)
     site = dict(name="test", root=str(base / "site"), articles=str(blog), micro="",
                 source="obsidian", notes=str(vault), image_format="original")
     (home / "config.json").write_text(json.dumps(dict(active="test", sites=[site])))
+    (home / "config.json").chmod(0o600)
     env = dict(os.environ, SKJALD_HOME=str(home))
 
     def cli(*args, expected=0):
@@ -40,6 +42,8 @@ def check(base):
     cli(*cmd, "--dry-run")
     assert not dst.exists() and not (home / "sync").exists()
     cli(*cmd, "--apply")
+    assert (home / "sync").stat().st_mode & 0o777 == 0o700
+    assert next((home / "sync").glob("*.json")).stat().st_mode & 0o777 == 0o600
     assert cli("sync").splitlines()[1].startswith("clean"), cli("sync")
     original = dst.read_bytes()
     image.write_bytes(b"second")
@@ -56,6 +60,7 @@ def check(base):
     cli(*cmd, *approved)
     assert dst.stat().st_mode & 0o777 == 0o600
     assert (home / "backups" / (approved[-1] + ".md")).read_bytes() == original + b"Hugo edit"
+    assert (home / "backups" / (approved[-1] + ".md")).stat().st_mode & 0o777 == 0o600
     assert (dst.parent / "1-photo.jpg").read_bytes() == b"first"
     assert next(dst.parent.glob("skjald-*.jpg")).read_bytes() == b"second"
     assert "clean\t" in cli("sync")

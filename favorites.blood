@@ -19,14 +19,7 @@ pub fn save_star(home: str, items: Vec<str>, key: str) -> str needs { std.sys.Fs
     let next: Vec<str> = []
     if !items.contains(key) { next.push(key.clone()) }
     for item in items { if item != key { next.push(item.clone()) } }
-    let file = std.sys.AtomicFile.create(favorite_file(home), 384u32)?
-    file.write_all(std.json.encode(next)) catch {
-        e => {
-            std.sys.AtomicFile.abort(move file)
-            fail e
-        },
-    }
-    std.sys.AtomicFile.commit(move file)?
+    private_write(favorite_file(home), std.json.encode(next))?
     ""
 }
 

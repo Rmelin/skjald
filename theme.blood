@@ -23,12 +23,7 @@ pub fn store_appearance(home: str, a: Appearance) -> bool needs { std.sys.Fs } {
         std.sys.Fs.create_dir_mode(home, 448u32) ?? return false
     }
     if (std.sys.Fs.exists(path) ?? return false) && read_appearance(path).is_none() { return false }
-    let f = std.sys.AtomicFile.create(path, 384u32) ?? return false
-    f.write_all(std.json.encode_pretty(a)) ?? {
-        std.sys.AtomicFile.abort(move f)
-        return false
-    }
-    std.sys.AtomicFile.commit(move f) ?? return false
+    private_write(path, std.json.encode_pretty(a)) ?? return false
     true
 }
 

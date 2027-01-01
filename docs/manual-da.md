@@ -118,7 +118,9 @@ Tryk lille `v` for at se hjemmesiden med kladder. Åbn adressen, som Hugo viser,
 
 Kontrollér Git-gren, mål og udgivelsesmetode under `E`. Start med `d` og `Enter` for en prøvekørsel. En rsync-prøvekørsel kan oprette en SSH-forbindelse.
 
-`p` åbner gennemgangen af en udgivelse. Læs planen og kontrollér især eventuelle sletninger på serveren. Godkend kun de viste Git-trin og overførsler, når du er klar. `H` viser historikken.
+`p` åbner gennemgangen af en udgivelse. Kontrollér filerne og eventuelle sletninger på serveren. Git kan medtage kladder og billeder, selv om Hugo udelader dem fra hjemmesiden. Et push kan også dele tidligere commits.
+
+Hvis hjemmesiden hedder Rejser, godkender du Git med `git Rejser` og udrulning med `deploy Rejser`. Kun planlagte trin kræver svar. Tryk `Enter` uden tekst ved et af spørgsmålene for at annullere begge trin, før noget sendes. `H` viser historikken.
 
 Hvis en kladde mangler på den byggede side, så tjek kladdestatus, udgivelsesdato, udløb og tidszone med `Tab` i læsevisningen.
 

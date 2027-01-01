@@ -73,6 +73,8 @@ def check(base):
         stored, = home.glob("quarantine-*/*.png")
         assert not target.exists() and stored.read_bytes() == original
         assert not stored.parent.stat().st_mode & 0o077
+        receipt, = stored.parent.glob("*.json")
+        assert receipt.stat().st_mode & 0o777 == 0o600
         send("Space")
         expect("sample.png", "▀")
         target.write_bytes(b"collision")

@@ -240,18 +240,10 @@ pub fn store_setup(home: str, original: str, cfg: Config) -> str needs { std.sys
         let current = repair_read(path) ?? return "Cannot verify settings. Reopen setup."
         if current != original { return "Settings changed. Reopen setup." }
         let dir = std.path.join(home, "backups")
-        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448u32)? }
-        if std.sys.Fs.lstat(dir)?.kind != .Dir { return "Unsafe backup directory." }
+        if !private_dir(dir) { return "Unsafe backup directory." }
         let backup = std.path.join(dir, "config-${digest(original)}.json")
         if !std.sys.Fs.exists(backup)? {
-            let file = std.sys.AtomicFile.create(backup, 384u32)?
-            file.write_all(original) catch {
-                e => {
-                    std.sys.AtomicFile.abort(move file)
-                    fail e
-                },
-            }
-            std.sys.AtomicFile.commit(move file)?
+            exclusive_write(backup, original, 384u32)?
         }
         let saved = repair_read(backup) ?? return "Cannot verify settings backup."
         if saved != original { return "Settings backup differs. Save cancelled." }

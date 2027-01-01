@@ -18,7 +18,8 @@ def interactive(env, action, approval, before_reply=None):
     proc = subprocess.Popen([EXE, action], stdin=slave, stdout=slave, stderr=slave, env=env)
     os.close(slave)
     output = b""
-    sent = False
+    replies = [approval] if isinstance(approval, str) else approval
+    sent = 0
     deadline = time.monotonic() + 30
     try:
         while time.monotonic() < deadline:
@@ -30,15 +31,16 @@ def interactive(env, action, approval, before_reply=None):
                 if not chunk:
                     break
                 output += chunk
-                if not sent and b"press Enter to cancel:" in output:
-                    if before_reply:
+                if output.count(b"press Enter to cancel:") + output.count(b"Enter for at annullere:") > sent:
+                    assert sent < len(replies), output.decode()
+                    if before_reply and sent == len(replies) - 1:
                         before_reply()
-                    os.write(master, (approval + "\n").encode())
-                    sent = True
+                    os.write(master, (replies[sent] + "\n").encode())
+                    sent += 1
             elif proc.poll() is not None:
                 break
         status = proc.wait(timeout=2)
-        assert sent, output.decode()
+        assert sent == len(replies), output.decode()
         return status, output.decode()
     finally:
         os.close(master)
@@ -92,30 +94,58 @@ def check(base):
 
     save()
     cli("build")
+    assert (home / "builds").stat().st_mode & 0o777 == 0o700
+    assert (home / "history.json").stat().st_mode & 0o777 == 0o600
     html = (Path(last()["detail"]) / "index.html").read_text()
     assert "Example" in html and "Hidden" not in html, html
     before = git("rev-parse", "HEAD")
     (blog / "next.md").write_text("---\ntitle: Latest\n---\nTest")
     (site / "unrelated").write_text("leave this staged")
     git("add", "unrelated")
-    cli("publish", "--dry-run")
+    draft = blog / "Øen test.md"
+    draft.write_text("---\ntitle: Private\ndraft: true\n---\nPrivate test text")
+    ignored = blog / "ignored.md"
+    ignored.write_text(draft.read_text())
+    (site / ".git/info/exclude").write_text("ignored.md\n")
+    preview = cli("publish", "--dry-run")
+    assert "Draft in Git commit: content/blog/Øen test.md" in preview, preview
+    assert "Push can expose drafts" in preview and "Private test text" not in preview
+    assert preview.count("Draft in Git commit:") == 1, preview
     assert last()["status"] == "dry-run" and not list(target.iterdir())
     assert git("rev-parse", "HEAD") == before
     cli("publish", expected=1)
-    code, output = interactive(env, "publish", "no")
+    code, output = interactive(env, "publish", "publish demo")
     assert code == 2 and last()["status"] == "cancelled", output
     assert not list(target.iterdir()) and git("rev-parse", "HEAD") == before
-    code, output = interactive(env, "publish", "publish demo",
+    code, output = interactive(env, "publish", ["git demo", ""])
+    assert code == 2 and last()["stage"] == "deployment approval", output
+    assert output.index("Type 'git demo'") < output.index("Type 'deploy demo'")
+    assert not list(target.iterdir()) and git("rev-parse", "HEAD") == before
+    assert git("diff", "--cached", "--name-only") == "unrelated"
+    assert not (base / "remote.git/refs/heads/main").exists()
+    cli("language", "da")
+    code, output = interactive(env, "publish", ["git demo", "git demo"])
+    assert code == 2 and "Kladde i Git-commit: content/blog/Øen test.md" in output, output
+    assert "Skriv 'deploy demo'" in output and git("rev-parse", "HEAD") == before
+    cli("language", "en")
+    draft.unlink()
+    ignored.unlink()
+    approvals = ["git demo", "deploy demo"]
+    code, output = interactive(env, "publish", approvals,
                                lambda: (blog / "next.md").write_text("---\ntitle: Latest\n---\nEdited during review"))
     assert code == 1 and last()["stage"] == "recheck", output
     assert not list(target.iterdir()) and git("rev-parse", "HEAD") == before
-    code, output = interactive(env, "publish", "publish demo")
+    code, output = interactive(env, "publish", approvals, lambda: config.write_text(json.dumps(dict(active="", sites=[]))))
+    assert code == 1 and last()["stage"] == "recheck", output
+    assert not list(target.iterdir()) and git("rev-parse", "HEAD") == before
+    save()
+    code, output = interactive(env, "publish", approvals)
     assert code == 0 and last()["status"] == "success", output
     assert "Latest" in (target / "index.html").read_text()
     assert git("diff", "--cached", "--name-only") == "unrelated"
     assert git("log", "-1", "--name-only", "--format=") == "content/blog/next.md"
     assert git("rev-parse", "origin/main") == git("rev-parse", "HEAD")
-    print("OK: build, excluded drafts, dry-run, cancellation, content-only commit, local push and upload")
+    print("OK: private history, draft warnings, separate approvals, cancellation, stale settings, local push and upload")
 
     (target / "index.html").unlink()
     settings["branch"] = "other"
@@ -128,10 +158,14 @@ def check(base):
     assert last()["stage"] == "output check"
     settings.update(required=["index.html"], remote="missing")
     save()
-    code, output = interactive(env, "publish", "publish demo")
+    code, output = interactive(env, "publish", approvals)
     assert code == 1 and last()["stage"] == "push" and not (target / "index.html").exists(), output
     code, output = interactive(env, "deploy", "deploy demo")
     assert code == 0 and (target / "index.html").exists(), output
+    settings.update(method="none", remote="origin")
+    save()
+    code, output = interactive(env, "publish", "git demo")
+    assert code == 0 and "Type 'deploy demo'" not in output, output
     # A local rsync receiver behind a test double for ssh. No socket or credentials.
     tools = base / "tools"
     tools.mkdir()

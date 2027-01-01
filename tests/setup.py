@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import preview
 from preview import EXE, tm, expect, send
 
 
@@ -23,14 +24,20 @@ def check(base):
         (root / "hugo.toml").write_text('title = "Test"\n')
     before = {p: p.read_bytes() for p in base.rglob("*") if p.is_file()}
 
+    generation = 0
+
     def start(*args):
+        nonlocal generation
+        # A previous tmux server may still be shutting down after kill-server.
+        generation += 1
+        preview.SOCKET = f"setup-{os.getpid()}-{generation}"
         wrapper = ('import subprocess,sys; p=subprocess.run(sys.argv[1:]); '
                    'print("Ended:",p.returncode);input()')
         tm("new-session", "-d", "-x", "114", "-y", "25", "-s", "test",
            "env", f"SKJALD_HOME={home}", f"HOME={base}", sys.executable, "-c", wrapper, str(EXE), *args)
 
     def stop():
-        subprocess.run(["tmux", "-L", f"preview-{os.getpid()}", "kill-server"], stderr=subprocess.DEVNULL)
+        subprocess.run(["tmux", "-L", preview.SOCKET, "kill-server"], stderr=subprocess.DEVNULL)
 
     try:
         start()

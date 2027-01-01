@@ -31,7 +31,7 @@ pub fn save_run(home: str, previous: Vec<Run>, run: Run) needs { std.sys.Fs } fa
         if records.len() >= 200 { break }
         records.push(item.clone())
     }
-    std.sys.Fs.write_atomic(history_path(home), std.json.encode_pretty(records))?
+    private_write(history_path(home), std.json.encode_pretty(records))?
 }
 
 pub fn run_label(run: Run) -> str {

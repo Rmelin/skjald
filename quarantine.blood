@@ -129,7 +129,7 @@ pub fn change_image(home: str, site: Site, file: AuditFile, action: str) -> str
         if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448u32)? }
         if !private_bin(dir) { return "Unsafe quarantine directory." }
         if std.sys.Fs.exists(receipt)? || std.sys.Fs.exists(stored)? { return "Quarantine entry already exists." }
-        exclusive_write(receipt, record)?
+        exclusive_write(receipt, record, 384u32)?
         let error = move_image(file.path, stored, file)
         if !error.is_empty() {
             if !std.sys.Fs.exists(stored)? { std.os.unlink_quiet(receipt) }

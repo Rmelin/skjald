@@ -130,8 +130,8 @@ pub fn markdown(site: Site, d: Draft, h: Header) -> str {
     text
 }
 
-pub fn exclusive_write(path: str, text: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .CreateNew)?
+pub fn exclusive_write(path: str, text: [u8], mode: u32 = 420u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
     std.sys.Fs.write_all(fd, text) catch {
         e => {
             std.sys.Fs.close_quiet(move fd)

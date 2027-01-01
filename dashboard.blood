@@ -72,7 +72,7 @@ pub fn dashboard(home: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio
     let theme = settings.theme.clone()
     let icons = settings.icons
     let pending = ""
-    let notice = ""
+    let notice = privacy_warning(home)
     let form = Composer {}
     let select_path = ""
     let show_runs = false

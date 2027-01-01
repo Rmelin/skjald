@@ -309,8 +309,7 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
     let conflict = verify_category_pairs(home, site, plan, mut clean)
     if !conflict.is_empty() { return conflict }
     let backups = std.path.join(home, "backups")
-    if !std.sys.Fs.exists(backups)? { std.sys.Fs.create_dir_mode(backups, 448u32)? }
-    if std.sys.Fs.lstat(backups)?.kind != .Dir { return "Unsafe backup directory." }
+    if !private_dir(backups) { return "Unsafe backup directory." }
     for item in plan.items {
         if !item.reason.is_empty() { continue }
         if !safe_current(site, item) || !validate_repair(item).is_empty() { return "Unsafe or changed file: ${item.path}" }
@@ -349,7 +348,7 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
         }
         if item.before != item.after {
             let path = repair_backup(home, item.before)
-            if !std.sys.Fs.exists(path)? { exclusive_write(path, item.before)? }
+            if !std.sys.Fs.exists(path)? { exclusive_write(path, item.before, 384u32)? }
             if !read_matches(path, item.before) { return "Backup verification failed." }
         }
     }
@@ -370,7 +369,7 @@ pub fn apply_repairs(home: str, site: Site, plan: Repairs) -> str
             article: item.article.clone(),
             path: item.path.clone(), issue: item.issue.clone(), before: digest(item.before), after: digest(item.after) }
         records.insert(0, move row) ?? return "Cannot update history."
-        std.sys.Fs.write_atomic(log, std.json.encode_pretty(records)) ?? return "Change saved but logging failed. Inspect backups."
+        private_write(log, std.json.encode_pretty(records)) ?? return "Change saved but logging failed. Inspect backups."
     }
     update_category_pairs(home, site, clean)
 }

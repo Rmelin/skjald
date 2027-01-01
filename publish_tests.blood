@@ -66,12 +66,16 @@ test "approval requires terminal and exact site and action" {
     provide { std.sys.Stdio.Capture } {
         let site = test_site()
         std.sys.Stdio.Capture.set_tty(false)
-        assert !approve("publish", site)
+        assert !approve("git", site)
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Stdio.Capture.feed_text("deploy test\n")
-        assert !approve("publish", site)
-        std.sys.Stdio.Capture.feed_text("publish test\n")
-        assert approve("publish", site)
+        assert !approve("git", site)
+        std.sys.Stdio.Capture.feed_text("git test\n")
+        assert approve("git", site)
+        std.sys.Stdio.Capture.feed_text("git test\n")
+        assert !approve("deploy", site)
+        std.sys.Stdio.Capture.feed_text("deploy test\n")
+        assert approve("deploy", site)
     }
 }
 

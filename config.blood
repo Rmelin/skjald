@@ -125,12 +125,5 @@ pub fn parse_config(text: str) -> Option<Config> {
 }
 
 pub fn save_config(path: str, cfg: Config) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.AtomicFile.create(path, 384u32)?
-    file.write_all(std.json.encode_pretty(cfg)) catch {
-        e => {
-            std.sys.AtomicFile.abort(move file)
-            fail e
-        },
-    }
-    std.sys.AtomicFile.commit(move file)?
+    private_write(path, std.json.encode_pretty(cfg))?
 }
